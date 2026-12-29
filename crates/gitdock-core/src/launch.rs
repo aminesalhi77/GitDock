@@ -72,7 +72,10 @@ fn is_random_python_launch(tool: &Tool) -> bool {
     }
     let interp = argv[0].to_ascii_lowercase();
     let script = if interp.contains("python") {
-        argv.get(1).map(String::as_str).unwrap_or("")
+        match argv.get(1) {
+            Some(s) => s.as_str(),
+            None => "",
+        }
     } else {
         argv[0].as_str()
     };

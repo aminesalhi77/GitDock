@@ -1309,19 +1309,25 @@ fn npm_launch(dir: &Path) -> Option<(String, LaunchMode)> {
     let text = read_capped(&dir.join("package.json"), MAX_METADATA_BYTES)?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     if let Some(bin) = v.get("bin") {
-        if let Some(s) = bin.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            return Some((
-                format!("node {}", quote_if_needed(s)),
-                LaunchMode::Terminal,
-            ));
+        if let Some(raw) = bin.as_str() {
+            let s = raw.trim();
+            if !s.is_empty() {
+                return Some((
+                    format!("node {}", quote_if_needed(s)),
+                    LaunchMode::Terminal,
+                ));
+            }
         }
         if let Some(map) = bin.as_object() {
             for val in map.values() {
-                if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                    return Some((
-                        format!("node {}", quote_if_needed(s)),
-                        LaunchMode::Terminal,
-                    ));
+                if let Some(raw) = val.as_str() {
+                    let s = raw.trim();
+                    if !s.is_empty() {
+                        return Some((
+                            format!("node {}", quote_if_needed(s)),
+                            LaunchMode::Terminal,
+                        ));
+                    }
                 }
             }
         }
@@ -2069,49 +2075,33 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let home = std::env::temp_dir().join(format!("gitdock-launch-{nanos}"));
-        let repo = home.join("Projects").join("hello");
-        fs::create_dir_all(repo.join(".git")).unwrap();
+        let dir = std::env::temp_dir().join(format!("gitdock-launch-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("README.md"), "# hello\n\nA tool.\n").unwrap();
+        fs::write(dir.join("helper.py"), "#!/usr/bin/env python3\nprint('no')\n").unwrap();
+        fs::write(dir.join("setup.py"), "#!/usr/bin/env python3\nprint('setup')\n").unwrap();
         fs::write(
-            repo.join(".git").join("config"),
-            "[remote \"origin\"]\n\turl = https://github.com/acme/hello.git\n",
-        )
-        .unwrap();
-        fs::write(repo.join("README.md"), "# hello\n\nA tool.\n").unwrap();
-        fs::write(repo.join("helper.py"), "#!/usr/bin/env python3\nprint('no')\n").unwrap();
-        fs::write(repo.join("setup.py"), "#!/usr/bin/env python3\nprint('setup')\n").unwrap();
-        fs::write(
-            repo.join("Cargo.toml"),
+            dir.join("Cargo.toml"),
             "[package]\nname = \"hello\"\nrepository = \"https://github.com/acme/hello\"\n",
         )
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for name in ["helper.py", "setup.py"] {
-                let p = repo.join(name);
-                let mut perms = fs::metadata(&p).unwrap().permissions();
-                perms.set_mode(0o755);
-                fs::set_permissions(&p, perms).unwrap();
-            }
-        }
-        let tools = scan(&ScanOptions {
-            roots: vec![home.clone()],
-            home: Some(home.clone()),
-            ..ScanOptions::default()
-        });
-        let hit = tools
-            .iter()
-            .find(|t| t.github_repo.as_deref() == Some("hello"))
-            .expect("hello repo");
-        let cmd = hit.launch_command.to_ascii_lowercase();
+        let mut info = DirInfo::default();
+        info.scripts.push(dir.join("helper.py"));
+        info.scripts.push(dir.join("setup.py"));
+        info.has_manifest = true;
+        let claimed = HashSet::new();
+        let (cmd, _, file) = pick_launch(&dir, &info, &claimed).expect("launch");
+        let lower = cmd.to_ascii_lowercase();
         assert!(
-            !cmd.contains("helper.py") && !cmd.contains("setup.py") && !cmd.contains("readme"),
-            "random python/docs must not be Launch, got {}",
-            hit.launch_command
+            !lower.contains("helper.py") && !lower.contains("setup.py") && !lower.contains("readme"),
+            "random python/docs must not be Launch, got {cmd}"
         );
-        assert_eq!(hit.launch_command, "cargo run");
-        let _ = fs::remove_dir_all(&home);
+        assert_eq!(cmd, "cargo run");
+        assert!(file.is_none());
+        assert!(is_junk_launch(&dir.join("README.md")));
+        assert!(is_junk_launch(&dir.join("setup.py")));
+        assert!(!is_entry_script(&dir.join("helper.py"), "hello"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
