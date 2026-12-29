@@ -47,6 +47,8 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+.js-warn { margin: 0; border-radius: 0; }
+html[data-js] .js-warn { display: none !important; }
 body {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--bg);
@@ -89,6 +91,9 @@ a { color: var(--text); text-decoration-color: var(--muted); }
 .logo { width: 32px; height: 32px; color: var(--accent); flex: none; }
 .brand-name { font-weight: 650; letter-spacing: -0.02em; }
 .brand-tag { color: var(--muted); font-size: 12px; }
+#settingsNav {
+  margin-top: 4px;
+}
 .nav {
   display: flex;
   flex-direction: column;
@@ -336,7 +341,7 @@ a { color: var(--text); text-decoration-color: var(--muted); }
 .row-body .card-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-path { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty {
-  max-width: 480px;
+  max-width: 520px;
   margin: 0 auto;
   flex: 1;
   display: flex;
@@ -345,9 +350,10 @@ a { color: var(--text); text-decoration-color: var(--muted); }
   justify-content: center;
   text-align: center;
   color: var(--muted);
+  padding: 24px 8px 48px;
 }
-.empty h2 { color: var(--text); margin: 12px 0 8px; font-size: 22px; }
-.empty-mark { width: 48px; height: 48px; color: var(--accent); }
+.empty h2 { color: var(--text); margin: 16px 0 8px; font-size: 24px; letter-spacing: -0.03em; }
+.empty-mark { width: 56px; height: 56px; color: var(--accent); }
 .empty-roots {
   text-align: left;
   margin: 16px auto;
@@ -444,20 +450,33 @@ a { color: var(--text); text-decoration-color: var(--muted); }
   max-height: calc(100vh - 48px);
   overflow: auto;
 }
-.settings-card { width: min(520px, calc(100% - 32px)); }
-.settings-section {
-  margin: 4px 0 8px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
+.settings-view {
+  flex: 1;
+  width: min(640px, 100%);
+  margin: 0 auto;
+  overflow: auto;
+  padding: 8px 4px 40px;
 }
-.settings-section:first-of-type { border-top: 0; padding-top: 0; }
+.settings-hero h2 {
+  margin: 0 0 6px;
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.settings-hero { margin-bottom: 16px; }
+.settings-section {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin: 0 0 12px;
+  padding: 16px 18px;
+}
 .settings-section h4 {
   margin: 0 0 10px;
   font-size: 13px;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
-.settings-section .hint { margin: 0 0 10px 26px; }
+.settings-section .hint.indent { margin: 0 0 10px 26px; }
 .settings-section code {
   font-size: 12px;
   background: var(--sidebar);
@@ -543,7 +562,7 @@ textarea, select {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-@media (max-width: 840px) {
+@media (max-width: 640px) {
   .sidebar { width: 72px; }
   .brand-name, .brand-tag, .nav button, .sidebar-foot button { font-size: 0; }
   .nav-count { display: none; }

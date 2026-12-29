@@ -3,15 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>GitDock</title>
-    <link rel="stylesheet" href="app.css?v=24" />
+    <title>GitDock 0.1.1</title>
+    <link rel="stylesheet" href="app.css" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%23C45C26'/%3E%3Cpath fill='none' stroke='%23F5F4F0' stroke-width='2.2' d='M8 20h16M10 20V12a6 6 0 0 1 12 0v8'/%3E%3Ccircle cx='16' cy='11' r='2' fill='%23F5F4F0'/%3E%3C/svg%3E"
     />
-    <script src="bootstrap.js?v=24"></script>
+    <script src="bootstrap.js"></script>
   </head>
   <body>
+    <div id="jsWarn" class="banner js-warn" role="status">
+      GitDock UI scripts did not load. Use the desktop app (`npm run tauri dev`), not a raw HTML file.
+    </div>
     <div id="app">
       <aside class="sidebar">
         <div class="brand">
@@ -27,7 +30,7 @@
           </svg>
           <div>
             <div class="brand-name">GitDock</div>
-            <div class="brand-tag">Local GitHub tools</div>
+            <div class="brand-tag" id="buildStamp">v0.1.1 · Local GitHub tools</div>
           </div>
         </div>
         <nav class="nav" id="nav">
@@ -65,6 +68,9 @@
           </button>
           <button type="button" id="discoverNav" data-nav="discover">
             <span class="ico" data-icon="compass"></span>Discover
+          </button>
+          <button type="button" id="settingsNav" data-nav="settings">
+            <span class="ico" data-icon="settings"></span>Settings
           </button>
         </nav>
         <div class="sidebar-foot">
@@ -117,7 +123,7 @@
         </div>
         <div class="workspace">
           <div class="grid-wrap">
-            <div id="grid" class="grid"></div>
+            <div id="grid" class="grid hidden"></div>
             <div id="discover" class="discover hidden">
               <div class="discover-head">
                 <h2>Discover</h2>
@@ -163,7 +169,66 @@
               </div>
               <div id="discoverResults" class="discover-results"></div>
             </div>
-            <div id="empty" class="empty hidden">
+            <div id="settingsView" class="settings-view hidden">
+              <div class="settings-hero">
+                <h2>Settings</h2>
+                <p class="hint">Scan, GitHub, and appearance. Nothing is uploaded. Scanning never executes files.</p>
+              </div>
+              <section class="settings-section">
+                <h4>Scan</h4>
+                <label class="field">
+                  Scan roots (one path per line)
+                  <textarea id="optRoots" rows="5" spellcheck="false"></textarea>
+                </label>
+                <label class="check">
+                  <input type="checkbox" id="optGithubOnly" />
+                  GitHub repos only
+                </label>
+                <p class="hint indent">
+                  Track folders with a <code>.git</code> remote on github.com, GitHub-linked
+                  releases, and Discover downloads.
+                </p>
+                <label class="check">
+                  <input type="checkbox" id="optOtherGit" />
+                  Also index git with no GitHub remote
+                </label>
+                <label class="check">
+                  <input type="checkbox" id="optLocalApps" />
+                  Also index AppImages and desktop entries
+                </label>
+                <label class="check">
+                  <input type="checkbox" id="optUnknown" />
+                  Include unknown executables in Downloads
+                </label>
+              </section>
+              <section class="settings-section">
+                <h4>GitHub</h4>
+                <label class="field">
+                  Download folder
+                  <input id="optDownloadDir" type="text" spellcheck="false" placeholder="Leave blank for the default" />
+                </label>
+                <label class="field">
+                  GitHub token (optional, stored locally, never logged)
+                  <input id="optToken" type="password" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="check">
+                  <input type="checkbox" id="optGithub" />
+                  Fetch GitHub descriptions (opt-in, no local paths sent)
+                </label>
+              </section>
+              <section class="settings-section">
+                <h4>Appearance</h4>
+                <fieldset class="accent-picker">
+                  <legend>Color accent</legend>
+                  <div id="accentSwatches" class="swatches"></div>
+                </fieldset>
+              </section>
+              <div class="modal-actions">
+                <button type="button" class="ghost" id="settingsClose">Back</button>
+                <button type="button" class="primary" id="settingsSave">Save and rescan</button>
+              </div>
+            </div>
+            <div id="empty" class="empty">
               <svg class="empty-mark" viewBox="0 0 32 32" aria-hidden="true">
                 <rect rx="8" width="32" height="32" fill="currentColor" opacity="0.18" />
                 <path
@@ -175,13 +240,13 @@
               </svg>
               <h2 id="emptyTitle">No tools yet</h2>
               <p id="emptyBody">
-                GitDock looks through these folders for GitHub clones, AppImages, scripts,
+                GitDock looks through your home folders for GitHub clones, AppImages, scripts,
                 and desktop entries.
               </p>
               <p id="emptyRootsLabel" class="hint hidden">Scanned folders</p>
               <ul id="emptyRoots" class="empty-roots hidden"></ul>
               <div class="empty-actions">
-                <button type="button" class="ghost" id="emptyConfigure">Configure roots</button>
+                <button type="button" class="ghost" id="emptyConfigure">Open Settings</button>
                 <button type="button" class="primary" id="emptyRescan">Rescan</button>
               </div>
             </div>
@@ -218,68 +283,6 @@
         </div>
       </div>
     </div>
-    <div id="settings" class="modal hidden" role="dialog" aria-modal="true">
-      <div class="modal-card settings-card">
-        <h3>Settings</h3>
-        <section class="settings-section">
-          <h4>Scan</h4>
-          <label class="field">
-            Scan roots (one path per line)
-            <textarea id="optRoots" rows="5" spellcheck="false"></textarea>
-          </label>
-          <label class="check">
-            <input type="checkbox" id="optGithubOnly" />
-            GitHub repos only
-          </label>
-          <p class="hint">
-            Track folders with a <code>.git</code> remote on github.com, GitHub-linked
-            releases, and Discover downloads. Scanning never executes files.
-          </p>
-          <label class="check">
-            <input type="checkbox" id="optOtherGit" />
-            Also index git with no GitHub remote
-          </label>
-          <label class="check">
-            <input type="checkbox" id="optLocalApps" />
-            Also index AppImages and desktop entries
-          </label>
-          <label class="check">
-            <input type="checkbox" id="optUnknown" />
-            Include unknown executables in Downloads
-          </label>
-        </section>
-        <section class="settings-section">
-          <h4>GitHub</h4>
-          <label class="field">
-            Download folder
-            <input id="optDownloadDir" type="text" spellcheck="false" placeholder="Leave blank for the default" />
-          </label>
-          <label class="field">
-            GitHub token (optional, stored locally, never logged)
-            <input id="optToken" type="password" autocomplete="off" spellcheck="false" />
-          </label>
-          <label class="check">
-            <input type="checkbox" id="optGithub" />
-            Fetch GitHub descriptions (opt-in, no local paths sent)
-          </label>
-        </section>
-        <section class="settings-section">
-          <h4>Appearance</h4>
-          <fieldset class="accent-picker">
-            <legend>Color accent</legend>
-            <div id="accentSwatches" class="swatches"></div>
-          </fieldset>
-        </section>
-        <p class="hint">
-          Leave roots blank to use the default home folders. Discover talks to GitHub
-          only after you search or download.
-        </p>
-        <div class="modal-actions">
-          <button type="button" class="ghost" id="settingsClose">Close</button>
-          <button type="button" class="primary" id="settingsSave">Save</button>
-        </div>
-      </div>
-    </div>
-    <script src="app.js?v=24"></script>
+    <script src="app.js"></script>
   </body>
 </html>
