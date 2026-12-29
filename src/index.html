@@ -49,35 +49,35 @@
           </div>
         </div>
         <nav class="nav" id="nav">
-          <button data-filter="all" class="active">
+          <button type="button" data-filter="all" class="active">
             <span class="ico" data-icon="grid"></span>All
             <span class="nav-count" data-count="all">0</span>
           </button>
-          <button data-filter="favorites">
+          <button type="button" data-filter="favorites">
             <span class="ico" data-icon="star"></span>Favorites
             <span class="nav-count" data-count="favorites">0</span>
           </button>
-          <button data-filter="cli">
+          <button type="button" data-filter="cli">
             <span class="ico" data-icon="terminal"></span>CLI
             <span class="nav-count" data-count="cli">0</span>
           </button>
-          <button data-filter="gui">
+          <button type="button" data-filter="gui">
             <span class="ico" data-icon="window"></span>GUI
             <span class="nav-count" data-count="gui">0</span>
           </button>
-          <button data-filter="appimages">
+          <button type="button" data-filter="appimages">
             <span class="ico" data-icon="box"></span>AppImages
             <span class="nav-count" data-count="appimages">0</span>
           </button>
-          <button data-filter="repos">
+          <button type="button" data-filter="repos">
             <span class="ico" data-icon="git"></span>Repos
             <span class="nav-count" data-count="repos">0</span>
           </button>
-          <button data-filter="needs-update">
+          <button type="button" data-filter="needs-update">
             <span class="ico" data-icon="refresh"></span>Needs Update
             <span class="nav-count" data-count="needs-update">0</span>
           </button>
-          <button data-filter="untrusted">
+          <button type="button" data-filter="untrusted">
             <span class="ico" data-icon="shield"></span>Untrusted
             <span class="nav-count" data-count="untrusted">0</span>
           </button>
@@ -237,40 +237,60 @@
       </div>
     </div>
     <div id="settings" class="modal hidden" role="dialog" aria-modal="true">
-      <div class="modal-card">
+      <div class="modal-card settings-card">
         <h3>Settings</h3>
-        <label class="field">
-          Scan roots (one path per line)
-          <textarea id="optRoots" rows="5" spellcheck="false"></textarea>
-        </label>
-        <fieldset class="accent-picker">
-          <legend>Color accent</legend>
-          <div id="accentSwatches" class="swatches"></div>
-        </fieldset>
-        <label class="field">
-          Download folder
-          <input id="optDownloadDir" type="text" spellcheck="false" placeholder="Leave blank for the default" />
-        </label>
-        <label class="field">
-          GitHub token (optional, stored locally, never logged)
-          <input id="optToken" type="password" autocomplete="off" spellcheck="false" />
-        </label>
-        <label class="check">
-          <input type="checkbox" id="optShowLocal" />
-          Show non-GitHub local tools
-        </label>
-        <label class="check">
-          <input type="checkbox" id="optUnknown" />
-          Include unknown executables in Downloads
-        </label>
-        <label class="check">
-          <input type="checkbox" id="optGithub" />
-          Fetch GitHub descriptions (opt-in, no local paths sent)
-        </label>
+        <section class="settings-section">
+          <h4>Scan</h4>
+          <label class="field">
+            Scan roots (one path per line)
+            <textarea id="optRoots" rows="5" spellcheck="false"></textarea>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="optGithubOnly" />
+            GitHub repos only
+          </label>
+          <p class="hint">
+            Track folders with a <code>.git</code> remote on github.com, GitHub-linked
+            releases, and Discover downloads. Scanning never executes files.
+          </p>
+          <label class="check">
+            <input type="checkbox" id="optOtherGit" />
+            Also index git with no GitHub remote
+          </label>
+          <label class="check">
+            <input type="checkbox" id="optLocalApps" />
+            Also index AppImages and desktop entries
+          </label>
+          <label class="check">
+            <input type="checkbox" id="optUnknown" />
+            Include unknown executables in Downloads
+          </label>
+        </section>
+        <section class="settings-section">
+          <h4>GitHub</h4>
+          <label class="field">
+            Download folder
+            <input id="optDownloadDir" type="text" spellcheck="false" placeholder="Leave blank for the default" />
+          </label>
+          <label class="field">
+            GitHub token (optional, stored locally, never logged)
+            <input id="optToken" type="password" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="check">
+            <input type="checkbox" id="optGithub" />
+            Fetch GitHub descriptions (opt-in, no local paths sent)
+          </label>
+        </section>
+        <section class="settings-section">
+          <h4>Appearance</h4>
+          <fieldset class="accent-picker">
+            <legend>Color accent</legend>
+            <div id="accentSwatches" class="swatches"></div>
+          </fieldset>
+        </section>
         <p class="hint">
-          Scanning is read-only. GitDock never executes candidates during a scan and never
-          uploads telemetry. Leave roots blank to use the default home folders. Discover
-          talks to GitHub only after you search or download.
+          Leave roots blank to use the default home folders. Discover talks to GitHub
+          only after you search or download.
         </p>
         <div class="modal-actions">
           <button type="button" class="ghost" id="settingsClose">Close</button>

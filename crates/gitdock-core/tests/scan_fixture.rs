@@ -126,6 +126,8 @@ fn fixture_detects_expected_tiers_and_skips_excludes() {
             home.join("src"),
         ],
         include_unknown_executables: false,
+        github_only: false,
+        include_local_apps: true,
         ..ScanOptions::default()
     };
     let tools = scan(&opts);

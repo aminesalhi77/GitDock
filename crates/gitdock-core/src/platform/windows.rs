@@ -13,23 +13,24 @@ use crate::tool::Tool;
 pub fn default_scan_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(home) = home_dir() {
-        roots.push(home.clone());
+        for extra in crate::platform::common_project_roots(&home) {
+            if !roots.iter().any(|r| r == &extra) {
+                roots.push(extra);
+            }
+        }
         let local = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("AppData").join("Local"));
         for extra in [
-            home.join("Downloads"),
-            home.join("Projects"),
-            home.join("src"),
-            home.join("bin"),
-            home.join("Desktop"),
-            home.join("Applications"),
             local.join("Programs"),
+            home.join("source").join("repos"),
+            home.join("Documents").join("GitHub"),
         ] {
             if extra.is_dir() && !roots.iter().any(|r| r == &extra) {
                 roots.push(extra);
             }
         }
+        roots.push(home);
     }
     roots
 }

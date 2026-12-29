@@ -123,11 +123,21 @@ impl AppState {
     }
 
     pub fn list_tools(&self, q: &str, filter: &str) -> Vec<Tool> {
-        let github_only = self.config.lock().unwrap().github_only;
+        let (github_only, include_local_apps, include_other_git) = {
+            let cfg = self.config.lock().unwrap();
+            (cfg.github_only, cfg.include_local_apps, cfg.include_other_git)
+        };
         let idx = self.index.lock().unwrap();
         let mut tools = idx.tools.clone();
         mark_duplicates(&mut tools);
-        filter_tools(&tools, q, filter, github_only)
+        filter_tools(
+            &tools,
+            q,
+            filter,
+            github_only,
+            include_local_apps,
+            include_other_git,
+        )
     }
 
     pub fn effective_roots(&self) -> Vec<String> {
@@ -174,17 +184,23 @@ impl AppState {
     }
 
     fn run_scan(&self) {
-        let (roots, include, github_meta) = {
+        let (roots, include, github_meta, github_only, include_other_git, include_local_apps) = {
             let cfg = self.config.lock().unwrap();
             (
                 cfg.scan_roots_or_default(),
                 cfg.include_unknown_executables,
                 cfg.github_metadata,
+                cfg.github_only,
+                cfg.include_other_git,
+                cfg.include_local_apps,
             )
         };
         let opts = ScanOptions {
             roots,
             include_unknown_executables: include,
+            github_only,
+            include_other_git,
+            include_local_apps,
             ..ScanOptions::default()
         };
         let mut tools = scan(&opts);
@@ -549,12 +565,26 @@ impl AppState {
     }
 }
 
-pub fn filter_tools(tools: &[Tool], q: &str, filter: &str, github_only: bool) -> Vec<Tool> {
+pub fn filter_tools(
+    tools: &[Tool],
+    q: &str,
+    filter: &str,
+    github_only: bool,
+    include_local_apps: bool,
+    include_other_git: bool,
+) -> Vec<Tool> {
     let mut out: Vec<Tool> = tools
         .iter()
         .filter(|t| {
             if github_only && !t.has_github_provenance() {
-                return false;
+                let local_app = include_local_apps
+                    && (t.kind == ToolKind::Appimage
+                        || t.kind == ToolKind::DesktopEntry
+                        || t.tags.iter().any(|x| x == "app"));
+                let other_git = include_other_git && t.kind == ToolKind::Repo;
+                if !local_app && !other_git {
+                    return false;
+                }
             }
             match filter {
                 "favorites" => t.favorite,
@@ -681,10 +711,10 @@ mod tests {
                 ..Tool::default()
             },
         ];
-        let shown = filter_tools(&tools, "", "all", true);
+        let shown = filter_tools(&tools, "", "all", true, false, false);
         let ids: Vec<_> = shown.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, vec!["repo", "dl"]);
-        let all = filter_tools(&tools, "", "all", false);
+        let all = filter_tools(&tools, "", "all", false, false, false);
         assert_eq!(all.len(), 3);
     }
 }

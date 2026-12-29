@@ -24,7 +24,7 @@ crates.io is blocked in the implementation sandbox. The library workspace vendor
 
 ## Scan policy extras
 
-Hidden directories under `$HOME` are skipped so `.cache`, `.npm`, `.rustup` do not hang the scan, **except** allowed hidden roots (`~/.local/bin`, `~/.local/share/applications`). `.git` is never walked; `.git/config` is read as a single file. Directories named `vendor` are skipped.
+Hidden directories under `$HOME` are skipped so `.cache`, `.npm`, `.rustup` do not hang the scan, **except** allowed hidden roots (`~/.local/bin`, `~/.local/share/applications`). Walking a gated hidden folder (`.local`, `AppData`, `Library`) only follows the allowed child, so `.local/share` is not fully traversed. `.git` is never walked; `.git/config` is read as a single file. Directories named `vendor`, plus media folders (`Pictures`, `Videos`, `Music`, `Movies`, `Steam`, `snap`), are skipped. Dedicated project roots (`Projects`, `src`, `Documents/GitHub`, `Downloads`, `Developer`, `%LOCALAPPDATA%\Programs`, …) are scanned before `$HOME`. From `$HOME` itself, only project-like / container folders and git checkouts are descended.
 
 ## Launch / AppImage
 
@@ -80,7 +80,7 @@ Desktop package version is `0.1.0` in `package.json`, `src-tauri/tauri.conf.json
 
 ## GitHub-only launcher and repo icons (Phase 21)
 
-`AppConfig.github_only` defaults to true. The main grid still *scans* `$HOME` read-only (with the same depth, `node_modules` / `target` / `.venv` / `.cache` / `Library/Caches` / `AppData` pruning), but `list_tools` hides entries that lack GitHub provenance: `remote.origin.url` on github.com, a README/manifest GitHub URL, or a Discover `downloaded` record. Settings and the topbar **Local** control set “Show non-GitHub local tools” (`github_only = false`) without requiring a new IPC command.
+`AppConfig.github_only` defaults to true and now drives **scan and** the All list. The walker treats `.git` as a beacon: it reads `remote.origin.url` (never `.git/objects`) and stops descending that checkout. Only `github.com` origins are indexed unless **Also index git with no GitHub remote** is on. AppImages and `.desktop` entries without GitHub metadata are skipped unless **Also index AppImages and desktop entries** is on, or the topbar **Local** control turns `github_only` off (which rescans). Discover `downloaded` records still survive a later scan. Settings is grouped Scan / GitHub / Appearance to match the rest of the GitDock chrome.
 
 Repo icons are resolved in order: `assets/icon.{png,svg}`, `assets/logo.{png,svg}`, `app-icon.png`, `src-tauri/icons/icon.png`, `public/icon.png`, `docs/logo.png`, then root `icon`/`logo` png/svg, then a sibling `.desktop` `Icon=` (relative name or path under that directory; no icon-theme walk). Served only via existing `tool_icon` / `/api/icon` when the file is under the tool tree, png/svg/ico, not under `.git`/`.ssh`/similar, and ≤ 2 MiB. Missing or blocked icons use an accent-soft tile (`--accent-soft`) with the GitDock mark and a monogram.
 

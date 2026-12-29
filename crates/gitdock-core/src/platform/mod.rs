@@ -4,7 +4,7 @@ pub mod linux;
 pub mod macos;
 pub mod windows;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::tool::Tool;
@@ -17,6 +17,43 @@ pub use macos as current;
 pub use windows as current;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub use linux as current;
+
+/// Shared first-class project folders under `$HOME` (Linux, macOS, Windows).
+pub fn common_project_roots(home: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for name in [
+        "Projects",
+        "projects",
+        "src",
+        "source",
+        "code",
+        "dev",
+        "git",
+        "GitHub",
+        "github",
+        "repos",
+        "workspace",
+        "Developer",
+        "Applications",
+        "Downloads",
+        "Desktop",
+        "bin",
+        "opt",
+    ] {
+        let p = home.join(name);
+        if p.is_dir() {
+            out.push(p);
+        }
+    }
+    let docs = home.join("Documents");
+    for name in ["GitHub", "Projects", "src", "code", "repos", "source"] {
+        let p = docs.join(name);
+        if p.is_dir() {
+            out.push(p);
+        }
+    }
+    out
+}
 
 pub fn default_scan_roots() -> Vec<PathBuf> {
     current::default_scan_roots()
