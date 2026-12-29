@@ -259,7 +259,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
 
     let home = opts.home.clone().or_else(crate::paths::home_dir);
     let mut roots = opts.roots.clone();
-    roots.sort_by_key(|r| u8::from(is_home_path(r, home.as_deref())));
+    roots.sort_by_key(|r| u8::from(is_home_path(r.as_path(), home.as_deref())));
 
     for root in &roots {
         if !root.exists() {
@@ -272,7 +272,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             dirs: &mut dirs,
             entries: &mut entries,
             allowed: &allowed,
-            home: home.as_deref(),
+            home: home.clone(),
         };
         walk(&mut ctx, root, 0, 0);
     }
@@ -694,7 +694,7 @@ struct WalkCtx<'a> {
     dirs: &'a mut HashMap<PathBuf, DirInfo>,
     entries: &'a mut u64,
     allowed: &'a [PathBuf],
-    home: Option<&'a Path>,
+    home: Option<PathBuf>,
 }
 
 fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
@@ -762,7 +762,9 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             if stop_children && child.is_dir() {
                 continue;
             }
-            if child.is_dir() && !should_descend(path, &child, ctx.root, ctx.allowed, ctx.home) {
+            if child.is_dir()
+                && !should_descend(path, &child, ctx.root, ctx.allowed, ctx.home.as_deref())
+            {
                 continue;
             }
             walk(ctx, &child, depth + 1, next_link);
@@ -1580,18 +1582,42 @@ mod tests {
             .unwrap()
             .as_nanos();
         let home = std::env::temp_dir().join(format!("gitdock-unlisted-{nanos}"));
-        fs::create_dir_all(home.join("GitDock")).unwrap();
+        fs::create_dir_all(home.join("mytool")).unwrap();
         fs::write(
-            home.join("GitDock").join("Cargo.toml"),
-            "[package]\nname = \"gitdock\"\nrepository = \"https://github.com/aminesalhi77/GitDock\"\n",
+            home.join("mytool").join("Cargo.toml"),
+            "[package]\nname = \"mytool\"\nrepository = \"https://github.com/acme/mytool\"\n",
         )
         .unwrap();
-        fs::create_dir_all(home.join("acme").join("cli").join(".git")).unwrap();
+        fs::create_dir_all(home.join("company").join("cli").join(".git")).unwrap();
         fs::write(
-            home.join("acme").join("cli").join(".git").join("config"),
+            home.join("company")
+                .join("cli")
+                .join(".git")
+                .join("config"),
             "[remote \"origin\"]\n\turl = git@github.com:acme/cli.git\n",
         )
         .unwrap();
+        let allowed: [PathBuf; 0] = [];
+        assert!(
+            should_descend(
+                &home,
+                &home.join("mytool"),
+                &home,
+                &allowed,
+                Some(home.as_path()),
+            ),
+            "Cargo.toml under an unlisted home folder must be entered"
+        );
+        assert!(
+            should_descend(
+                &home,
+                &home.join("company"),
+                &home,
+                &allowed,
+                Some(home.as_path()),
+            ),
+            "a home folder whose child has .git must be entered"
+        );
         let tools = scan(&ScanOptions {
             roots: vec![home.clone()],
             home: Some(home.clone()),
@@ -1600,12 +1626,12 @@ mod tests {
         assert!(
             tools
                 .iter()
-                .any(|t| t.github_repo.as_deref() == Some("GitDock")),
-            "expected ~/GitDock from Cargo.toml repository, got {tools:?}"
+                .any(|t| t.github_repo.as_deref() == Some("mytool")),
+            "expected ~/mytool from Cargo.toml repository, got {tools:?}"
         );
         assert!(
             tools.iter().any(|t| t.github_repo.as_deref() == Some("cli")),
-            "expected ~/acme/cli git clone, got {tools:?}"
+            "expected ~/company/cli git clone, got {tools:?}"
         );
         let _ = fs::remove_dir_all(&home);
     }
