@@ -39,6 +39,9 @@ pub fn common_project_roots(home: &Path) -> Vec<PathBuf> {
         "Desktop",
         "bin",
         "opt",
+        "GitDock",
+        "studio",
+        "www",
     ] {
         let p = home.join(name);
         if p.is_dir() {

@@ -149,13 +149,23 @@ function applyView(view) {
   renderGrid();
 }
 
+function tauriInvokeFn() {
+  const g = window.__TAURI__ || {};
+  const internals = window.__TAURI_INTERNALS__ || {};
+  return (g.core && g.core.invoke)
+    || g.invoke
+    || (g.tauri && g.tauri.invoke)
+    || internals.invoke
+    || null;
+}
+
 function isTauri() {
-  return !!(window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core));
+  return typeof tauriInvokeFn() === "function";
 }
 
 async function invokeCmd(cmd, args = {}) {
-  if (isTauri()) {
-    const invoke = window.__TAURI__.core.invoke;
+  const invoke = tauriInvokeFn();
+  if (typeof invoke === "function") {
     try {
       return await invoke(cmd, args);
     } catch (e) {
@@ -290,20 +300,61 @@ function scanRoots() {
 }
 
 function updateCounts(all) {
+  const list = Array.isArray(all) ? all : [];
   const n = {
-    all: all.length,
-    favorites: all.filter((t) => t.favorite).length,
-    cli: all.filter((t) => t.launch_mode === "terminal").length,
-    gui: all.filter((t) => t.launch_mode === "gui").length,
-    appimages: all.filter((t) => t.kind === "appimage").length,
-    repos: all.filter((t) => t.kind === "repo").length,
-    "needs-update": all.filter((t) => (t.tags || []).includes("needs-update")).length,
-    untrusted: all.filter((t) => !t.trusted).length,
+    all: list.length,
+    favorites: list.filter((t) => t.favorite).length,
+    cli: list.filter((t) => t.launch_mode === "terminal").length,
+    gui: list.filter((t) => t.launch_mode === "gui").length,
+    appimages: list.filter((t) => t.kind === "appimage").length,
+    repos: list.filter((t) => t.kind === "repo").length,
+    "needs-update": list.filter((t) => (t.tags || []).includes("needs-update")).length,
+    untrusted: list.filter((t) => !t.trusted).length,
   };
   document.querySelectorAll(".nav-count").forEach((el) => {
     const key = el.getAttribute("data-count");
     el.textContent = n[key] || 0;
   });
+}
+
+function matchFilter(tool, filter) {
+  switch (filter) {
+    case "favorites": return !!tool.favorite;
+    case "cli": return tool.launch_mode === "terminal";
+    case "gui": return tool.launch_mode === "gui";
+    case "appimages": return tool.kind === "appimage";
+    case "repos": return tool.kind === "repo";
+    case "needs-update": return (tool.tags || []).includes("needs-update");
+    case "untrusted": return !tool.trusted;
+    default: return true;
+  }
+}
+
+function filterToolList(all, filter, q) {
+  const list = Array.isArray(all) ? all : [];
+  const ql = String(q || "").toLowerCase();
+  return list.filter((t) => {
+    if (!matchFilter(t, filter || "all")) return false;
+    if (!ql) return true;
+    return fuzzy(t.name, ql) || fuzzy(t.path, ql) || (t.tags || []).some((tag) => fuzzy(tag, ql));
+  });
+}
+
+function applyNavFilter(filter) {
+  state.filter = filter || "all";
+  state.discoverOpen = false;
+  const panel = document.getElementById("discover");
+  if (panel) panel.classList.add("hidden");
+  const disc = document.getElementById("discoverNav");
+  if (disc) disc.classList.remove("active");
+  document.querySelectorAll("#nav button[data-filter]").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-filter") === state.filter);
+  });
+  state.tools = filterToolList(state.allTools, state.filter, state.query);
+  updateCounts(state.allTools);
+  renderGrid();
+  renderDetail();
+  loadTools();
 }
 
 function renderEmpty() {
@@ -337,7 +388,7 @@ function renderEmpty() {
   document.getElementById("emptyBody").textContent = scanning
     ? "GitDock is reading metadata under these folders. Nothing is executed during a scan."
     : (githubOnly
-      ? "The All view lists GitHub clones, linked apps, and Discover downloads. Enable Show non-GitHub local tools to include other local binaries."
+      ? "GitDock lists GitHub clones (folders with a .git remote on github.com), linked releases, and Discover downloads. Turn on Local in the top bar or disable GitHub repos only in Settings to include other apps."
       : "GitDock looks through these folders for GitHub clones, AppImages, scripts, and desktop entries.");
   const roots = scanRoots();
   rootsEl.innerHTML = "";
@@ -440,8 +491,14 @@ function metaBits(tool) {
 function renderGrid() {
   const grid = document.getElementById("grid");
   const empty = document.getElementById("empty");
+  if (!Array.isArray(state.tools)) state.tools = [];
   grid.innerHTML = "";
   grid.className = state.view === "list" ? "list" : "grid";
+  if (state.discoverOpen) {
+    grid.classList.add("hidden");
+    empty.classList.add("hidden");
+    return;
+  }
   if (!state.tools.length) {
     grid.classList.add("hidden");
     renderEmpty();
@@ -682,19 +739,23 @@ async function loadTools() {
       invokeCmd("list_tools", { q: state.query, filter: state.filter }),
       invokeCmd("list_tools", { q: "", filter: "all" }),
     ]);
-    state.tools = tools;
-    state.allTools = all;
-    updateCounts(all);
+    state.allTools = Array.isArray(all) ? all : (Array.isArray(tools) ? tools : []);
+    state.tools = filterToolList(state.allTools, state.filter, state.query);
+    updateCounts(state.allTools);
     if (state.selected) {
-      state.selected = state.tools.find((t) => t.id === state.selected.id) || all.find((t) => t.id === state.selected.id) || null;
+      state.selected = state.tools.find((t) => t.id === state.selected.id)
+        || state.allTools.find((t) => t.id === state.selected.id)
+        || null;
     }
     renderGrid();
     renderDetail();
   } catch (err) {
     showError(`Could not load tools: ${err.message || err}`);
-    state.tools = [];
-    renderGrid();
-    renderDetail();
+    if (!state.allTools.length) {
+      state.tools = [];
+      renderGrid();
+      renderDetail();
+    }
   }
 }
 
@@ -708,7 +769,7 @@ async function loadStatus() {
     if (s.status === "error" || s.error) {
       showError(s.error || s.message || "Scan failed");
     }
-    if (!state.tools.length) renderGrid();
+    if (!state.tools.length && !state.discoverOpen) renderGrid();
     return s;
   } catch (err) {
     const dot = document.querySelector(".status .dot");
@@ -1193,25 +1254,26 @@ async function boot() {
 
 function bind() {
   mountIcons();
-  document.querySelectorAll("#nav button[data-filter]").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
+  const nav = document.getElementById("nav");
+  if (nav) {
+    nav.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button");
+      if (!btn || !nav.contains(btn)) return;
       ev.preventDefault();
-      state.filter = btn.getAttribute("data-filter") || "all";
-      setDiscoverOpen(false);
-      document.querySelectorAll("#nav button[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
-      loadTools();
-    });
-  });
-  const discNav = document.getElementById("discoverNav");
-  if (discNav) {
-    discNav.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      setDiscoverOpen(true);
+      ev.stopPropagation();
+      if (btn.id === "discoverNav" || btn.getAttribute("data-nav") === "discover") {
+        setDiscoverOpen(true);
+        return;
+      }
+      const filter = btn.getAttribute("data-filter");
+      if (filter) applyNavFilter(filter);
     });
   }
   const search = document.getElementById("search");
   search.addEventListener("input", () => {
     state.query = search.value;
+    state.tools = filterToolList(state.allTools, state.filter, state.query);
+    renderGrid();
     loadTools();
   });
   document.getElementById("rescan").onclick = rescan;
