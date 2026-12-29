@@ -554,6 +554,8 @@ impl AppState {
         let ctype = match ext.as_str() {
             "svg" => "image/svg+xml",
             "ico" => "image/x-icon",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
             _ => "image/png",
         };
         Ok((bytes, ctype))

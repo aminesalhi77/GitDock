@@ -235,6 +235,19 @@
     return (a + b).toUpperCase();
   }
 
+  function iconCandidates(tool) {
+    var c = [];
+    if (tool.icon_path) c.push("/api/icon?id=" + encodeURIComponent(tool.id));
+    var o = tool.github_owner;
+    var r = tool.github_repo;
+    if (o && r) {
+      var base = "https://raw.githubusercontent.com/" + o + "/" + r + "/HEAD";
+      c.push(base + "/logo.png", base + "/logo.svg", base + "/icon.png", base + "/assets/logo.png", base + "/static/" + r + "-logo.png", base + "/static/logo.png");
+    }
+    if (o) c.push("https://github.com/" + o + ".png?size=80");
+    return c;
+  }
+
   function makeIconEl(tool, size) {
     var icon = document.createElement("div");
     icon.className = "card-icon";
@@ -249,17 +262,20 @@
       span.textContent = initials(tool.name);
       icon.appendChild(span);
     }
-    var src = null;
-    if (tool.icon_path) src = "/api/icon?id=" + encodeURIComponent(tool.id);
-    else if (tool.github_owner) src = "https://github.com/" + tool.github_owner + ".png?size=80";
-    if (!src) {
+    var list = iconCandidates(tool);
+    if (!list.length) {
       fallback();
       return icon;
     }
     var img = document.createElement("img");
     img.alt = "";
-    img.src = src;
-    img.onerror = fallback;
+    var i = 0;
+    img.src = list[0];
+    img.onerror = function () {
+      i += 1;
+      if (i < list.length) img.src = list[i];
+      else fallback();
+    };
     icon.appendChild(img);
     return icon;
   }
@@ -359,11 +375,17 @@
         var name = document.createElement("div");
         name.className = "card-name";
         name.textContent = tool.name || "tool";
+        var sub = document.createElement("div");
+        sub.className = "card-sub";
+        sub.textContent = tool.github_owner && tool.github_repo
+          ? tool.github_owner + "/" + tool.github_repo
+          : (tool.path || "");
         var desc = document.createElement("div");
         desc.className = "card-desc";
-        desc.textContent = cleanDesc(tool.description) || tool.path || "";
+        desc.textContent = cleanDesc(tool.description) || "";
         card.appendChild(makeIconEl(tool));
         card.appendChild(name);
+        card.appendChild(sub);
         card.appendChild(desc);
         grid.appendChild(card);
       }
