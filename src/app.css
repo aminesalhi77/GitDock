@@ -137,8 +137,19 @@ a.ghost, a.primary { text-decoration: none; }
 }
 .nav button:hover, .nav a:hover { background: var(--hover); }
 .nav button.active, .nav a.active {
-  background: var(--card);
-  border-color: var(--border);
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--text);
+}
+.nav button.active::before, .nav a.active::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 99px;
+  background: var(--accent);
 }
 #discoverNav {
   margin-top: 8px;
@@ -235,7 +246,7 @@ a.ghost, a.primary { text-decoration: none; }
 }
 .banner span { flex: 1; min-width: 0; }
 .workspace { flex: 1; display: flex; min-height: 0; }
-.grid-wrap { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; min-height: 0; }
+.grid-wrap { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; min-height: 0; position: relative; }
 .ico, .ico svg, .nav-count { pointer-events: none; }
 .nav button { cursor: pointer; }
 .grid {
@@ -246,22 +257,28 @@ a.ghost, a.primary { text-decoration: none; }
 .card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 14px;
-  min-height: 168px;
+  border-radius: 16px;
+  padding: 16px;
+  min-height: 176px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   position: relative;
+  box-shadow: var(--shadow);
 }
-.card:hover { border-color: var(--muted); }
-.card.selected { border-color: var(--text); }
+.card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-1px);
+}
+.card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .card-icon {
-  width: 48px; height: 48px; border-radius: 10px;
+  width: 52px; height: 52px; border-radius: 14px;
   display: grid; place-items: center;
   font-weight: 700; letter-spacing: -0.03em;
-  color: #fffefb;
+  color: var(--accent);
+  background: var(--hover);
   flex: none;
   position: relative;
   overflow: hidden;
@@ -269,6 +286,11 @@ a.ghost, a.primary { text-decoration: none; }
 .card-icon img { width: 100%; height: 100%; border-radius: 10px; object-fit: cover; }
 .card-icon.fallback {
   background: var(--accent-soft, #f3e4d8);
+  color: var(--accent);
+}
+.card-icon.fallback span {
+  font-size: 16px;
+  font-weight: 700;
   color: var(--accent);
 }
 .card-icon.fallback .fallback-mark {
@@ -393,6 +415,22 @@ a.ghost, a.primary { text-decoration: none; }
   padding: 20px 16px 16px;
   position: relative;
   overflow: auto;
+  flex: none;
+}
+.detail-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.detail-bar .primary, .detail-bar .ghost {
+  flex: 1;
+  justify-content: center;
+}
+.row-launch {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 13px;
+  min-height: 32px;
 }
 .detail h2 { margin: 12px 0 4px; font-size: 20px; }
 .detail .path { color: var(--muted); font-size: 12px; word-break: break-all; }
@@ -416,15 +454,27 @@ a.ghost, a.primary { text-decoration: none; }
   background: var(--card);
 }
 .hidden { display: none !important; }
+.discover:not(.hidden),
+.settings-view:not(.hidden),
+#discover:target,
 #settingsView:target {
-  display: block !important;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--bg);
+  overflow: auto;
+  margin: 0;
+  width: auto;
+  max-width: none;
+  padding: 8px 16px 32px;
 }
-#discover:target {
-  display: flex !important;
-}
-#settingsView:target ~ #empty,
-#discover:target ~ #empty {
-  display: none !important;
+#discover:target { display: flex !important; }
+#settingsView:target { display: block !important; }
+.grid-wrap:has(#discover:target) #grid,
+.grid-wrap:has(#discover:target) #empty,
+.grid-wrap:has(#settingsView:target) #grid,
+.grid-wrap:has(#settingsView:target) #empty {
+  visibility: hidden;
 }
 .menu {
   position: fixed;
