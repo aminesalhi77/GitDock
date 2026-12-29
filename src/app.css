@@ -71,6 +71,14 @@ a { color: var(--text); text-decoration-color: var(--muted); }
   flex-direction: column;
   padding: calc(var(--space) * 2);
   gap: calc(var(--space) * 2);
+  position: relative;
+  z-index: 5;
+  overflow: hidden;
+  min-height: 0;
+  flex-shrink: 0;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 .brand {
   display: flex;
@@ -81,7 +89,16 @@ a { color: var(--text); text-decoration-color: var(--muted); }
 .logo { width: 32px; height: 32px; color: var(--accent); flex: none; }
 .brand-name { font-weight: 650; letter-spacing: -0.02em; }
 .brand-tag { color: var(--muted); font-size: 12px; }
-.nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+}
 .nav button, .ghost, .primary, .icon-btn {
   border: 1px solid transparent;
   background: transparent;
@@ -92,8 +109,13 @@ a { color: var(--text); text-decoration-color: var(--muted); }
   gap: 10px;
   text-align: left;
   transition: background var(--ease), color var(--ease), border-color var(--ease);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  pointer-events: auto;
+  position: relative;
+  z-index: 1;
 }
-.nav button { width: 100%; color: var(--text); }
+.nav button { width: 100%; color: var(--text); cursor: pointer; flex-shrink: 0; min-height: 36px; }
 .nav button .nav-count {
   margin-left: auto;
   font-size: 11px;
@@ -116,7 +138,13 @@ a { color: var(--text); text-decoration-color: var(--muted); }
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
-.sidebar-foot { display: flex; flex-direction: column; gap: 4px; }
+.sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
 .ghost { color: var(--muted); }
 .ghost:hover { color: var(--text); background: var(--hover); }
 .primary {

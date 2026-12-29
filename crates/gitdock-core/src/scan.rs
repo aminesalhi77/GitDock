@@ -60,6 +60,15 @@ const PROJECTISH_DIR_NAMES: &[&str] = &[
     "tools",
     "go",
     "sites",
+    "gitdock",
+    "studio",
+    "www",
+    "coding",
+    "programming",
+    "forks",
+    "clones",
+    "lab",
+    "labs",
 ];
 
 const CONTAINER_DIR_NAMES: &[&str] = &[
@@ -83,8 +92,8 @@ fn is_container_name(name: &str) -> bool {
     name_eq_any(name, CONTAINER_DIR_NAMES)
 }
 
-fn is_home_path(path: &Path) -> bool {
-    crate::paths::home_dir().is_some_and(|h| h == path)
+fn is_home_path(path: &Path, home: Option<&Path>) -> bool {
+    home.is_some_and(|h| h == path)
 }
 
 fn inside_allowed(path: &Path, allowed: &[PathBuf]) -> bool {
@@ -103,10 +112,49 @@ fn is_gated_dir(path: &Path, root: &Path) -> bool {
     name.starts_with('.') || matches!(name, "AppData" | "Library" | "Application Data")
 }
 
+fn dir_has_project_signal(path: &Path) -> bool {
+    path.join(".git").exists()
+        || path.join("Cargo.toml").is_file()
+        || path.join("package.json").is_file()
+        || path.join("go.mod").is_file()
+        || path.join("pyproject.toml").is_file()
+        || path.join(".github").is_dir()
+        || path.join("README.md").is_file()
+        || path.join("readme.md").is_file()
+}
+
+fn immediate_child_has_project_signal(path: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(path) else {
+        return false;
+    };
+    rd.flatten().any(|ent| {
+        let child = ent.path();
+        if !child.is_dir() {
+            return false;
+        }
+        let fname = ent.file_name();
+        let name = fname.to_string_lossy();
+        if name_eq_any(name.as_ref(), EXCLUDE_DIR_NAMES) || name.starts_with('.') {
+            return false;
+        }
+        dir_has_project_signal(&child)
+    })
+}
+
 /// Whether to recurse into `child` while walking `parent`.
-fn should_descend(parent: &Path, child: &Path, root: &Path, allowed: &[PathBuf]) -> bool {
+fn should_descend(
+    parent: &Path,
+    child: &Path,
+    root: &Path,
+    allowed: &[PathBuf],
+    home: Option<&Path>,
+) -> bool {
     if inside_allowed(child, allowed) || toward_allowed(child, allowed) {
         return true;
+    }
+    if is_gated_dir(child, root) && !inside_allowed(child, allowed) && !toward_allowed(child, allowed)
+    {
+        return false;
     }
     if is_gated_dir(parent, root) && !inside_allowed(parent, allowed) {
         return false;
@@ -116,11 +164,15 @@ fn should_descend(parent: &Path, child: &Path, root: &Path, allowed: &[PathBuf])
         return false;
     }
     let parent_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let selective = (parent == root && is_home_path(parent)) || is_container_name(parent_name);
+    let from_home = parent == root && is_home_path(parent, home);
+    let selective = from_home || is_container_name(parent_name);
     if !selective {
         return true;
     }
-    is_projectish_name(name) || is_container_name(name) || child.join(".git").exists()
+    is_projectish_name(name)
+        || is_container_name(name)
+        || dir_has_project_signal(child)
+        || (from_home && immediate_child_has_project_signal(child))
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +191,8 @@ pub struct ScanOptions {
     pub max_entries: u64,
     /// Hidden directories we still enter (e.g. ~/.local/bin).
     pub allowed_hidden: Vec<PathBuf>,
+    /// Override `$HOME` for selective first-level walking (tests and unusual layouts).
+    pub home: Option<PathBuf>,
 }
 
 impl Default for ScanOptions {
@@ -154,6 +208,7 @@ impl Default for ScanOptions {
             max_depth: MAX_DEPTH,
             max_entries: MAX_ENTRIES,
             allowed_hidden: Vec::new(),
+            home: None,
         }
     }
 }
@@ -203,8 +258,9 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         }));
     }
 
+    let home = opts.home.clone().or_else(crate::paths::home_dir);
     let mut roots = opts.roots.clone();
-    roots.sort_by_key(|r| u8::from(is_home_path(r)));
+    roots.sort_by_key(|r| u8::from(is_home_path(r.as_path(), home.as_deref())));
 
     for root in &roots {
         if !root.exists() {
@@ -217,6 +273,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             dirs: &mut dirs,
             entries: &mut entries,
             allowed: &allowed,
+            home: home.clone(),
         };
         walk(&mut ctx, root, 0, 0);
     }
@@ -638,6 +695,7 @@ struct WalkCtx<'a> {
     dirs: &'a mut HashMap<PathBuf, DirInfo>,
     entries: &'a mut u64,
     allowed: &'a [PathBuf],
+    home: Option<PathBuf>,
 }
 
 fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
@@ -705,7 +763,9 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             if stop_children && child.is_dir() {
                 continue;
             }
-            if child.is_dir() && !should_descend(path, &child, ctx.root, ctx.allowed) {
+            if child.is_dir()
+                && !should_descend(path, &child, ctx.root, ctx.allowed, ctx.home.as_deref())
+            {
                 continue;
             }
             walk(ctx, &child, depth + 1, next_link);
@@ -1402,13 +1462,22 @@ mod tests {
             &home.join(".local"),
             &home.join(".local").join("share"),
             home,
-            &allowed
+            &allowed,
+            Some(home),
         ));
         assert!(should_descend(
             &home.join(".local"),
             &home.join(".local").join("bin"),
             home,
-            &allowed
+            &allowed,
+            Some(home),
+        ));
+        assert!(!should_descend(
+            home,
+            &home.join("Pictures"),
+            home,
+            &allowed,
+            Some(home),
         ));
     }
 
@@ -1438,6 +1507,7 @@ mod tests {
         let tools = scan(&ScanOptions {
             roots: vec![home.clone()],
             include_unknown_executables: false,
+            home: Some(home.clone()),
             ..ScanOptions::default()
         });
         assert!(
@@ -1503,6 +1573,58 @@ mod tests {
         });
         assert!(with_extras.iter().any(|t| t.path.contains("gitlab")));
         assert!(with_extras.iter().any(|t| t.kind == ToolKind::Appimage));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn finds_github_repo_outside_named_project_folders() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-unlisted-{nanos}"));
+        fs::create_dir_all(home.join("mytool")).unwrap();
+        fs::write(
+            home.join("mytool").join("Cargo.toml"),
+            "[package]\nname = \"mytool\"\nrepository = \"https://github.com/acme/mytool\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join("company").join("cli").join(".git")).unwrap();
+        fs::write(
+            home.join("company").join("cli").join(".git").join("config"),
+            "[remote \"origin\"]\n\turl = git@github.com:acme/cli.git\n",
+        )
+        .unwrap();
+        let allowed: [PathBuf; 0] = [];
+        assert!(should_descend(
+            &home,
+            &home.join("mytool"),
+            &home,
+            &allowed,
+            Some(home.as_path()),
+        ));
+        assert!(should_descend(
+            &home,
+            &home.join("company"),
+            &home,
+            &allowed,
+            Some(home.as_path()),
+        ));
+        let tools = scan(&ScanOptions {
+            roots: vec![home.clone()],
+            home: Some(home.clone()),
+            ..ScanOptions::default()
+        });
+        assert!(
+            tools
+                .iter()
+                .any(|t| t.github_repo.as_deref() == Some("mytool")),
+            "expected ~/mytool from Cargo.toml repository, got {tools:?}"
+        );
+        assert!(
+            tools.iter().any(|t| t.github_repo.as_deref() == Some("cli")),
+            "expected ~/company/cli git clone, got {tools:?}"
+        );
         let _ = fs::remove_dir_all(&home);
     }
 

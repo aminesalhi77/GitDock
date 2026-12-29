@@ -4,30 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>GitDock</title>
-    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="app.css?v=24" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%23C45C26'/%3E%3Cpath fill='none' stroke='%23F5F4F0' stroke-width='2.2' d='M8 20h16M10 20V12a6 6 0 0 1 12 0v8'/%3E%3Ccircle cx='16' cy='11' r='2' fill='%23F5F4F0'/%3E%3C/svg%3E"
     />
-    <script>
-      (function () {
-        var t = null;
-        var a = null;
-        try {
-          t = localStorage.getItem("gitdock.theme");
-          a = localStorage.getItem("gitdock.accent");
-        } catch (e) {}
-        var dark =
-          t === "dark" ||
-          ((t === null || t === "system") &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches);
-        if (t === "light") dark = false;
-        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-        var accents = ["terracotta", "ocean", "forest", "amber", "violet", "slate", "system"];
-        if (!a || accents.indexOf(a) === -1) a = "terracotta";
-        document.documentElement.setAttribute("data-accent", a);
-      })();
-    </script>
+    <script src="bootstrap.js?v=24"></script>
   </head>
   <body>
     <div id="app">
@@ -298,6 +280,6 @@
         </div>
       </div>
     </div>
-    <script src="app.js"></script>
+    <script src="app.js?v=24"></script>
   </body>
 </html>
