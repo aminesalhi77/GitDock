@@ -224,7 +224,11 @@ impl AppState {
         {
             let mut s = self.scan.lock().unwrap();
             s.status = "done".into();
-            s.message = format!("Found {found} tools");
+            s.message = if found == 0 && github_only {
+                "No GitHub tools found. Open Settings or click Local.".into()
+            } else {
+                format!("Found {found} tools")
+            };
             s.found = found;
             s.error = None;
         }

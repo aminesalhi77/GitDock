@@ -1,5 +1,7 @@
 /* GitDock UI — no framework. */
-const BUILD = "0.1.1";
+window.__gdApp = true;
+try { document.documentElement.setAttribute("data-js", "1"); } catch (e) {}
+const BUILD = "0.1.2";
 const ICONS = {
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
   list: '<svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
@@ -77,24 +79,24 @@ function readStoredTheme() {
   try {
     const t = localStorage.getItem(THEME_KEY);
     if (t === "light" || t === "dark" || t === "system") return t;
-  } catch { /* private mode */ }
+  } catch (err) { /* private mode */ }
   return null;
 }
 
 function writeStoredTheme(theme) {
-  try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode */ }
+  try { localStorage.setItem(THEME_KEY, theme); } catch (err) { /* private mode */ }
 }
 
 function readStoredAccent() {
   try {
     const a = localStorage.getItem(ACCENT_KEY);
     if (ACCENTS.indexOf(a) !== -1) return a;
-  } catch { /* private mode */ }
+  } catch (err) { /* private mode */ }
   return null;
 }
 
 function writeStoredAccent(accent) {
-  try { localStorage.setItem(ACCENT_KEY, accent); } catch { /* private mode */ }
+  try { localStorage.setItem(ACCENT_KEY, accent); } catch (err) { /* private mode */ }
 }
 
 function applyAccent(accent) {
@@ -119,12 +121,12 @@ function readView() {
   try {
     const v = localStorage.getItem(VIEW_KEY);
     if (v === "list" || v === "grid") return v;
-  } catch { /* private mode */ }
+  } catch (err) { /* private mode */ }
   return "grid";
 }
 
 function writeView(view) {
-  try { localStorage.setItem(VIEW_KEY, view); } catch { /* private mode */ }
+  try { localStorage.setItem(VIEW_KEY, view); } catch (err) { /* private mode */ }
 }
 
 function resolvedDark(theme) {
@@ -228,7 +230,7 @@ async function httpInvoke(cmd, args) {
       return json("/api/open-editor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
     case "check_updates": {
       const r = await json("/api/check-updates", { method: "POST" });
-      return typeof r === "number" ? r : (r && (r.marked ?? r));
+      return typeof r === "number" ? r : (r && ((r.marked != null ? r.marked : r)));
     }
     case "set_launch_opts":
       return json("/api/launch-opts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, working_dir: args.working_dir, env_vars: args.env_vars }) });
@@ -253,7 +255,7 @@ async function apiFetch(path, opts) {
   const res = await fetch(path, opts);
   const text = await res.text();
   let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+  try { data = text ? JSON.parse(text) : null; } catch (err) { data = { error: text }; }
   if (!res.ok) {
     const err = new Error((data && data.error) || res.statusText);
     err.status = res.status;
