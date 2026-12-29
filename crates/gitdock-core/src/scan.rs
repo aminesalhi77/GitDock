@@ -809,12 +809,9 @@ pub fn resolve_desktop_icon(desktop_file: &Path, icon_value: &str) -> Option<Pat
             }
         }
     }
-    for p in candidates {
-        if p.is_file() && icon_path_allowed(&p, base) {
-            return Some(p);
-        }
-    }
-    None
+    candidates
+        .into_iter()
+        .find(|p| p.is_file() && icon_path_allowed(p, base))
 }
 
 /// Icons must live under the tool tree, be png/svg/ico, and not sit in secret dotdirs.

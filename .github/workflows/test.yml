@@ -1,0 +1,55 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Test
+        run: cargo test
+      - name: Clippy
+        run: |
+          set +e
+          cargo clippy --all-targets --message-format=json -- -D warnings > clippy.json
+          status=$?
+          python3 - <<'PY'
+          import json
+          for raw in open("clippy.json", encoding="utf-8"):
+              raw = raw.strip()
+              if not raw:
+                  continue
+              try:
+                  msg = json.loads(raw)
+              except json.JSONDecodeError:
+                  continue
+              if msg.get("reason") != "compiler-message":
+                  continue
+              m = msg.get("message") or {}
+              level = m.get("level")
+              if level not in ("error", "warning"):
+                  continue
+              spans = m.get("spans") or []
+              primary = next((s for s in spans if s.get("is_primary")), spans[0] if spans else None)
+              text = (m.get("message") or "clippy").replace("\n", " ").replace("\r", "")
+              if primary:
+                  path = primary.get("file_name") or ""
+                  line = primary.get("line_start") or 1
+                  print(f"::{'error' if level == 'error' else 'warning'} file={path},line={line}::{text}")
+              else:
+                  print(f"::{'error' if level == 'error' else 'warning'}::{text}")
+          PY
+          exit $status

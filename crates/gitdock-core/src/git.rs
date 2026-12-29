@@ -3,6 +3,15 @@ use std::path::Path;
 
 use crate::scan::MAX_METADATA_BYTES;
 
+fn trim_github_token(s: &str) -> &str {
+    s.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | '`' | ',' | ';' | ')' | '(' | ']' | '[' | '}' | '{' | '<' | '>' | '\\'
+        )
+    })
+}
+
 /// Parse `github.com[:/]owner/repo` out of a remote or page URL.
 pub fn parse_github_remote(url: &str) -> Option<(String, String)> {
     let trimmed = url.trim();
@@ -14,12 +23,12 @@ pub fn parse_github_remote(url: &str) -> Option<(String, String)> {
     let after = &trimmed[idx + "github.com".len()..];
     let after = after.trim_start_matches(':').trim_start_matches('/');
     let mut parts = after.split(['/', '?', '#']);
-    let owner = parts.next()?.trim();
-    let repo_raw = parts.next()?.trim();
+    let owner = trim_github_token(parts.next()?.trim());
+    let repo_raw = trim_github_token(parts.next()?.trim());
     if owner.is_empty() || repo_raw.is_empty() {
         return None;
     }
-    let repo = repo_raw.trim_end_matches(".git");
+    let repo = trim_github_token(repo_raw.trim_end_matches(".git"));
     if !valid_github_component(owner) || !valid_github_component(repo) {
         return None;
     }
@@ -160,6 +169,10 @@ mod tests {
             Some(("acme".into(), "tools".into()))
         );
         assert_eq!(parse_github_remote("https://gitlab.com/acme/tools"), None);
+        assert_eq!(
+            parse_github_remote(r#""https://github.com/acme/tools.git""#),
+            Some(("acme".into(), "tools".into()))
+        );
     }
 
     #[test]
