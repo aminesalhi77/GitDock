@@ -255,7 +255,7 @@
     x = x.replace(/<<<<<<<[^\n]*\n?/g, "").replace(/^=======\s*$/gm, "").replace(/>>>>>>>[^\n]*\n?/g, "");
     x = x.replace(/<[^>]+>/g, " ");
     x = x.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
-    x = x.replace(/\[[^\]]*\]\([^)]*\)/g, "");
+    x = x.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
     x = x.replace(/\[![^\]]*/g, "");
     x = x.replace(/https?:\/\/\S+/g, "");
     x = x.replace(/[#*_>`|]+/g, " ");
@@ -271,57 +271,38 @@
     return (a + b).toUpperCase();
   }
 
-  function iconCandidates(tool) {
-    var c = [];
-    if (tool.icon_path && tool.id) c.push("/api/icon?id=" + encodeURIComponent(tool.id));
-    var o = tool.github_owner;
-    var r = tool.github_repo;
-    if (o && r) {
-      var base = "https://raw.githubusercontent.com/" + o + "/" + r + "/HEAD";
-      c.push(
-        base + "/logo.png",
-        base + "/logo.svg",
-        base + "/icon.png",
-        base + "/icon.svg",
-        base + "/assets/logo.png",
-        base + "/static/" + r + "-logo.png",
-        base + "/static/logo.png",
-        base + "/" + r + "-logo.png",
-        base + "/images/logo.png"
-      );
-    }
-    return c;
-  }
-
   function makeIconEl(tool, size) {
     var icon = document.createElement("div");
-    icon.className = "card-icon";
+    icon.className = "card-icon fallback";
     if (size) {
       icon.style.width = size;
       icon.style.height = size;
     }
-    function fallback() {
-      icon.className = "card-icon fallback";
-      icon.innerHTML = "";
-      var span = document.createElement("span");
-      span.textContent = initials(tool.name);
-      icon.appendChild(span);
-    }
-    var list = iconCandidates(tool);
-    if (!list.length) {
-      fallback();
-      return icon;
-    }
-    var img = document.createElement("img");
+    icon.innerHTML = "";
+    var span = document.createElement("span");
+    span.className = "mono";
+    span.textContent = initials(tool.name);
+    icon.appendChild(span);
+    if (!(tool.icon_path && tool.id)) return icon;
+    icon.classList.add("is-icon-loading");
+    var img = new Image();
     img.alt = "";
-    var i = 0;
-    img.src = list[0];
-    img.onerror = function () {
-      i += 1;
-      if (i < list.length) img.src = list[i];
-      else fallback();
-    };
-    icon.appendChild(img);
+    var done = false;
+    function finish(ok) {
+      if (done) return;
+      done = true;
+      icon.classList.remove("is-icon-loading");
+      if (!ok) return;
+      icon.classList.remove("fallback");
+      icon.innerHTML = "";
+      img.style.opacity = "0";
+      icon.appendChild(img);
+      requestAnimationFrame(function () { img.style.opacity = "1"; });
+    }
+    var timer = setTimeout(function () { finish(false); }, 4000);
+    img.onload = function () { clearTimeout(timer); finish(true); };
+    img.onerror = function () { clearTimeout(timer); finish(false); };
+    img.src = "/api/icon?id=" + encodeURIComponent(tool.id);
     return icon;
   }
 
@@ -408,7 +389,7 @@
         go.type = "button";
         go.className = "primary row-launch";
         go.setAttribute("data-launch", tool.id);
-        go.textContent = "Launch";
+        go.textContent = canLaunch(tool) ? "Launch" : "Inspect";
         row.appendChild(makeIconEl(tool, "36px"));
         row.appendChild(body);
         row.appendChild(go);
@@ -425,13 +406,16 @@
         sub.textContent = tool.github_owner && tool.github_repo
           ? tool.github_owner + "/" + tool.github_repo
           : (tool.path || "");
-        var desc = document.createElement("div");
-        desc.className = "card-desc";
-        desc.textContent = cleanDesc(tool.description) || "";
         card.appendChild(makeIconEl(tool));
         card.appendChild(name);
         card.appendChild(sub);
-        card.appendChild(desc);
+        var blurb = cleanDesc(tool.description);
+        if (blurb) {
+          var desc = document.createElement("div");
+          desc.className = "card-desc";
+          desc.textContent = blurb;
+          card.appendChild(desc);
+        }
         grid.appendChild(card);
       }
     }
@@ -517,7 +501,9 @@
     launch.type = "button";
     launch.className = "primary";
     launch.id = "dLaunch";
-    launch.innerHTML = '<span class="ico" data-icon="play"></span>Launch';
+    launch.innerHTML = canLaunch(tool)
+      ? '<span class="ico" data-icon="play"></span>Launch'
+      : '<span class="ico" data-icon="play"></span>Inspect';
     bar.appendChild(back);
     bar.appendChild(launch);
     var h = document.createElement("h2");
@@ -532,6 +518,12 @@
     body.appendChild(h);
     body.appendChild(path);
     body.appendChild(p);
+    if (tool.caveat) {
+      var caveat = document.createElement("p");
+      caveat.className = "hint detail-caveat";
+      caveat.textContent = String(tool.caveat);
+      body.appendChild(caveat);
+    }
     mountIcons(body);
     paintTools(shownTools);
   }
@@ -691,11 +683,16 @@
       });
   }
 
+  function canLaunch(tool) {
+    return !!(tool && tool.launch_command && String(tool.launch_command).replace(/^\s+|\s+$/g, ""));
+  }
+
   function launchTool(tool, confirm) {
     if (!tool || !tool.id) return;
     invoke("launch_tool", { id: tool.id, confirm: !!confirm })
       .then(function () {
-        setStatus("Launched " + (tool.name || "tool"), "done");
+        if (canLaunch(tool)) setStatus("Launched " + (tool.name || "tool"), "done");
+        else setStatus(tool.caveat || ("Opened " + (tool.name || "tool")), "done");
       })
       .catch(function (e) {
         var msg = String(e && e.message ? e.message : e);

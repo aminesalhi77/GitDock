@@ -38,7 +38,11 @@ Covered automatically:
 - Home scan skips `Pictures` and finds a clone under `Documents/GitHub`; `.local/share` is not fully walked when only `.local/bin` is allowed
 - GitHub-only scan indexes a `github.com` `.git` origin, skips GitLab origins and bare AppImages; extras flags bring those back
 - Home scan indexes `~/GitDock` from a Cargo.toml GitHub URL and `~/acme/cli` via a nested `.git` origin, without walking `Pictures`
-- Desktop UI is version 0.1.5: cards use the repo logo (clone assets / README / GitHub raw) and never GitHub profile photos; click opens an animated Launch/Return panel (no X); Launch refuses README/random `.py`; Discover Search queries GitHub and shows logos + stars; click a hit for Install + Return
+- Desktop UI is version 0.2.0 (React + Vite + Tailwind + shadcn/ui): cards use a fallback-first monogram (local `tool_icon` only after decode) and never GitHub profile photos or guessed `raw.githubusercontent.com` URLs; click opens an animated Launch/Return panel (no X); Launch refuses README/random `.py`; empty Launch Inspects with a caveat; Discover Search queries GitHub and shows name + stars; click a hit for Install + Return
+- Index persists to `gitdock.sqlite` (WAL, versioned migrations) under the app data dir; tools, run plans, citations, trust/favorites, and scan history round-trip; legacy `index.json` is imported once
+- Nested `game/project.godot` is indexed as `gui-game`; missing Godot binary leaves Launch empty with “install Godot”; root `project.godot` launches `godot --path .` when the engine is on PATH
+- Cargo workspace without `default-run` Inspects; `package.json` `scripts.dev` is a `dev-server`; `pyproject.toml` `[project.scripts]` uses `uv run`; docs-only repos keep a `docs-only` badge
+- CyberChef-like HTML READMEs extract one prose sentence (no `[]()` crumbs); icon-less repos have no `icon_path`
 
 ## Tauri desktop
 
@@ -100,5 +104,8 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Two clones of the same origin show `N clones`; a README that only mentions the repo does not
 - [ ] Tag `v0.1.0` release workflow builds Linux deb/rpm/pacman/AppImage, macOS app/dmg, Windows msi/nsis
 - [ ] All view is GitHub-only by default; Local / Settings “Show non-GitHub local tools” reveals the rest without a new IPC command
-- [ ] Repo with `assets/icon.png` shows that image; repo with no icon shows accent-soft mark + monogram
+- [ ] Repo with `assets/icon.png` shows that image after a short shimmer; repo with no icon shows accent-soft mark + monogram and never a broken `[?]` image
 - [ ] Icon endpoint refuses paths outside the tool tree and secret dotdirs
+- [ ] Nested Godot (`game/project.godot`) Launch is Inspect + “install Godot” unless `godot`/`godot4` is on PATH
+- [ ] Docs-only GitHub clones stay in All with a docs-only badge; Launch opens the README
+- [ ] `prefers-reduced-motion` stops card/detail/toast motion as well as the status-dot pulse

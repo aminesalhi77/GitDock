@@ -1,0 +1,112 @@
+export type Tool = {
+  id: string;
+  name: string;
+  path: string;
+  kind: string;
+  github_owner?: string | null;
+  github_repo?: string | null;
+  remote_url?: string | null;
+  description?: string | null;
+  icon_path?: string | null;
+  launch_command: string;
+  launch_mode: string;
+  confidence_score: number;
+  trusted: boolean;
+  favorite: boolean;
+  tags: string[];
+  last_seen: string;
+  source_scan_root: string;
+  runtime?: string;
+  clone_count?: number;
+  working_dir?: string | null;
+  env_vars?: Record<string, string>;
+  intent?: string;
+  caveat?: string | null;
+  citations?: Citation[];
+  role?: string;
+  framework?: string | null;
+  entry_path?: string | null;
+  plan_status?: string;
+  host_needs?: HostNeed[];
+};
+
+export type HostNeed = {
+  name: string;
+  found: boolean;
+};
+
+export type Citation = {
+  kind: string;
+  path?: string | null;
+  note: string;
+};
+
+export type ScanStatus = {
+  status: string;
+  message: string;
+  found: number;
+  roots?: string[];
+  error?: string | null;
+};
+
+export type AppConfig = {
+  scan_roots: string[];
+  include_unknown_executables: boolean;
+  github_metadata: boolean;
+  github_only: boolean;
+  include_other_git: boolean;
+  include_local_apps: boolean;
+  theme: string;
+  accent: string;
+  watch: boolean;
+  bind: string;
+  download_dir?: string | null;
+  github_token: string;
+};
+
+export type DiscoverRepo = {
+  owner: string;
+  repo: string;
+  description?: string | null;
+  stars?: number;
+  license?: string | null;
+  latest_tag?: string | null;
+  html_url?: string;
+};
+
+export type DiscoverRelease = {
+  tag?: string;
+  assets: DiscoverAsset[];
+  source_zip_url?: string | null;
+};
+
+export type DiscoverAsset = {
+  name: string;
+  url: string;
+  size?: number;
+  download_count?: number;
+  content_type?: string;
+};
+
+export type DownloadProgress = {
+  status: string;
+  bytes: number;
+  total: number;
+  message: string;
+  path?: string | null;
+  checksum?: string;
+};
+
+export const ACCENTS = ["terracotta", "ocean", "forest", "amber", "violet", "slate", "system"] as const;
+
+export const RUNTIME_LABEL: Record<string, string> = {
+  rust: "Rust",
+  python: "Python",
+  node: "Node",
+  go: "Go",
+  godot: "Godot",
+  shell: "Shell",
+  appimage: "AppImage",
+  "desktop-entry": "Desktop",
+  binary: "CLI",
+};

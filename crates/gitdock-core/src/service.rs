@@ -16,6 +16,8 @@ use crate::discover::{
 use crate::error::{Error, Result};
 use crate::github::fetch_repo_meta;
 use crate::index::ToolIndex;
+use crate::store::{ScanRecord, Store};
+use crate::time::now_iso8601;
 use crate::launch::{
     launch, open_folder, open_in_editor, open_readme_or_github, open_url, repo_has_remote_updates,
 };
@@ -56,6 +58,7 @@ struct CacheEntry<T> {
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub index: Mutex<ToolIndex>,
+    store: Mutex<Store>,
     scan: Mutex<ScanStatus>,
     scanning: Mutex<bool>,
     search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
@@ -68,7 +71,24 @@ pub struct AppState {
 impl AppState {
     pub fn load() -> Self {
         let config = AppConfig::load().unwrap_or_default();
-        let index = ToolIndex::load().unwrap_or_default();
+        let mut store = match Store::open(&crate::paths::db_path()) {
+            Ok(s) => s,
+            Err(_) => Store::open_in_memory().expect("in-memory sqlite"),
+        };
+        let index = match store.load_index() {
+            Ok(idx) if !idx.tools.is_empty() => idx,
+            Ok(_) | Err(_) => {
+                let json = crate::paths::index_path();
+                if json.exists() {
+                    ToolIndex::load_from(&json).unwrap_or_default()
+                } else {
+                    ToolIndex::default()
+                }
+            }
+        };
+        if !index.tools.is_empty() {
+            let _ = store.replace_index(&index);
+        }
         let found = index.tools.len();
         let roots: Vec<String> = config
             .scan_roots_or_default()
@@ -95,6 +115,7 @@ impl AppState {
         Self {
             config: Mutex::new(config),
             index: Mutex::new(index),
+            store: Mutex::new(store),
             scan: Mutex::new(scan),
             scanning: Mutex::new(false),
             search_cache: Mutex::new(HashMap::new()),
@@ -103,6 +124,10 @@ impl AppState {
             download_busy: Mutex::new(false),
             download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
         }
+    }
+
+    fn persist(&self, idx: &ToolIndex) -> Result<()> {
+        self.store.lock().unwrap().replace_index(idx)
     }
 
     fn github_token(&self) -> Option<String> {
@@ -208,13 +233,23 @@ impl AppState {
             enrich_github(&mut tools);
         }
         let found = tools.len();
+        let started = now_iso8601();
         let save_err = {
             let mut idx = self.index.lock().unwrap();
             idx.upsert_scanned(tools);
             idx.prune_missing();
-            idx.save().err()
+            self.persist(&idx).err()
         };
-        if let Some(e) = save_err {
+        let rec = ScanRecord {
+            id: 0,
+            started_at: started,
+            finished_at: Some(now_iso8601()),
+            found: found as i64,
+            roots_json: serde_json::to_string(&self.effective_roots()).unwrap_or_else(|_| "[]".into()),
+            error: save_err.as_ref().map(|e| e.to_string()),
+        };
+        let hist_err = self.store.lock().unwrap().record_scan(&rec).err();
+        if let Some(e) = save_err.or(hist_err) {
             let mut s = self.scan.lock().unwrap();
             s.status = "error".into();
             s.message = format!("scan save failed: {e}");
@@ -248,7 +283,7 @@ impl AppState {
         if !tool.trusted && confirm {
             let mut idx = self.index.lock().unwrap();
             idx.set_trusted(id, true);
-            idx.save()?;
+            self.persist(&idx)?;
         }
         Ok(())
     }
@@ -268,7 +303,7 @@ impl AppState {
         let mut idx = self.index.lock().unwrap();
         let next = favorite.unwrap_or_else(|| idx.get(id).map(|t| !t.favorite).unwrap_or(true));
         if idx.set_favorite(id, next) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(next)
         } else {
             Err(Error::new("unknown tool"))
@@ -278,7 +313,7 @@ impl AppState {
     pub fn set_trusted(&self, id: &str, trusted: bool) -> Result<bool> {
         let mut idx = self.index.lock().unwrap();
         if idx.set_trusted(id, trusted) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(trusted)
         } else {
             Err(Error::new("unknown tool"))
@@ -288,7 +323,7 @@ impl AppState {
     pub fn forget(&self, id: &str) -> Result<()> {
         let mut idx = self.index.lock().unwrap();
         if idx.forget(id) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(())
         } else {
             Err(Error::new("unknown tool"))
@@ -326,7 +361,7 @@ impl AppState {
     ) -> Result<()> {
         let mut idx = self.index.lock().unwrap();
         if idx.set_launch_opts(id, working_dir, env_vars) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(())
         } else {
             Err(Error::new("unknown tool"))
@@ -359,7 +394,10 @@ impl AppState {
                 }
             }
         }
-        self.index.lock().unwrap().save()?;
+        {
+            let idx = self.index.lock().unwrap();
+            self.persist(&idx)?;
+        }
         Ok(marked)
     }
 
@@ -498,7 +536,7 @@ impl AppState {
                     let save_err = {
                         let mut idx = st.index.lock().unwrap();
                         idx.insert_tool(tool);
-                        idx.save().err()
+                        st.persist(&idx).err()
                     };
                     let mut p = st.download.lock().unwrap();
                     p.path = Some(path.to_string_lossy().into_owned());
@@ -596,12 +634,28 @@ pub fn filter_tools(
             }
             match filter {
                 "favorites" => t.favorite,
-                "cli" => t.launch_mode == LaunchMode::Terminal,
-                "gui" => t.launch_mode == LaunchMode::Gui,
+                "cli" => t.role == "cli" || (t.role.is_empty() && t.launch_mode == LaunchMode::Terminal),
+                "gui" => {
+                    t.role == "gui"
+                        || t.role == "game"
+                        || (t.role.is_empty()
+                            && t.launch_mode == LaunchMode::Gui
+                            && t.intent != crate::tool::RunIntent::DocsOnly)
+                }
                 "appimages" => t.kind == ToolKind::Appimage,
                 "repos" => t.kind == ToolKind::Repo,
                 "untrusted" => !t.trusted,
                 "needs-update" => t.tags.iter().any(|x| x == "needs-update"),
+                "ready" => {
+                    t.plan_status == "ready"
+                        || (t.plan_status.is_empty() && !t.launch_command.trim().is_empty())
+                }
+                "needs-setup" => t.plan_status == "missing-runtime",
+                "docs" => {
+                    t.role == "docs"
+                        || t.intent == crate::tool::RunIntent::DocsOnly
+                        || t.tags.iter().any(|x| x == "docs-only")
+                }
                 _ => true,
             }
         })
@@ -613,7 +667,13 @@ pub fn filter_tools(
             fuzzy_match(&t.name, &ql)
                 || fuzzy_match(&t.path, &ql)
                 || fuzzy_match(t.runtime.as_str(), &ql)
+                || fuzzy_match(&t.role, &ql)
                 || t.github_key().is_some_and(|k| fuzzy_match(&k, &ql))
+                || t.github_owner.as_deref().is_some_and(|s| fuzzy_match(s, &ql))
+                || t.github_repo.as_deref().is_some_and(|s| fuzzy_match(s, &ql))
+                || t.description.as_deref().is_some_and(|s| fuzzy_match(s, &ql))
+                || t.caveat.as_deref().is_some_and(|s| fuzzy_match(s, &ql))
+                || t.framework.as_deref().is_some_and(|s| fuzzy_match(s, &ql))
                 || t.tags.iter().any(|tag| fuzzy_match(tag, &ql))
         });
     }
@@ -724,5 +784,32 @@ mod tests {
         assert_eq!(ids, vec!["repo", "dl"]);
         let all = filter_tools(&tools, "", "all", false, false, false);
         assert_eq!(all.len(), 3);
+    }
+
+    #[test]
+    fn search_matches_description_and_caveat() {
+        let tools = vec![Tool {
+            id: "n".into(),
+            name: "nuclei".into(),
+            path: "/tmp/nuclei".into(),
+            github_owner: Some("projectdiscovery".into()),
+            github_repo: Some("nuclei".into()),
+            description: Some("Go CLI project · cmd/nuclei".into()),
+            caveat: Some("Go project — install Go to run".into()),
+            role: "cli".into(),
+            plan_status: "missing-runtime".into(),
+            tags: vec!["github".into()],
+            ..Tool::default()
+        }];
+        let hit = filter_tools(&tools, "cmd/nuclei", "all", false, false, false);
+        assert_eq!(hit.len(), 1);
+        let hit = filter_tools(&tools, "install Go", "all", false, false, false);
+        assert_eq!(hit.len(), 1);
+        let ready = filter_tools(&tools, "", "ready", false, false, false);
+        assert!(ready.is_empty());
+        let setup = filter_tools(&tools, "", "needs-setup", false, false, false);
+        assert_eq!(setup.len(), 1);
+        let cli = filter_tools(&tools, "", "cli", false, false, false);
+        assert_eq!(cli.len(), 1);
     }
 }

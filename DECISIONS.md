@@ -18,7 +18,7 @@ crates.io is blocked in the implementation sandbox. The library workspace vendor
 | --- | --- |
 | Directory walking | Hand-written walk; hidden dirs skipped except explicit roots such as `~/.local/bin`; also skip `Library/Caches` and `AppData/Local/Temp` |
 | Git config | Small INI parser in `git.rs` |
-| Index | JSON document store (not rusqlite) |
+| Index | SQLite (`rusqlite` bundled) under `GITDOCK_DATA_DIR` / Tauri `app_data_dir()`, with JSON import of legacy `index.json` |
 | Desktop pin | Linux `.desktop`; macOS `.app` bundle; Windows `.lnk` via PowerShell COM (`.bat` fallback) |
 | GitHub metadata | Opt-in `curl` to `api.github.com` only |
 
@@ -83,6 +83,18 @@ Desktop package version is `0.1.0` in `package.json`, `src-tauri/tauri.conf.json
 `AppConfig.github_only` defaults to true and now drives **scan and** the All list. The walker treats `.git` as a beacon: it reads `remote.origin.url` (never `.git/objects`) and stops descending that checkout. Only `github.com` origins are indexed unless **Also index git with no GitHub remote** is on. AppImages and `.desktop` entries without GitHub metadata are skipped unless **Also index AppImages and desktop entries** is on, or the topbar **Local** control turns `github_only` off (which rescans). Discover `downloaded` records still survive a later scan. Settings is grouped Scan / GitHub / Appearance to match the rest of the GitDock chrome.
 
 Repo icons are resolved in order: `assets/icon.{png,svg}`, `assets/logo.{png,svg}`, `app-icon.png`, `src-tauri/icons/icon.png`, `public/icon.png`, `docs/logo.png`, then root `icon`/`logo` png/svg, then a sibling `.desktop` `Icon=` (relative name or path under that directory; no icon-theme walk). Served only via existing `tool_icon` / `/api/icon` when the file is under the tool tree, png/svg/ico, not under `.git`/`.ssh`/similar, and ≤ 2 MiB. Missing or blocked icons use an accent-soft tile (`--accent-soft`) with the GitDock mark and a monogram.
+
+## Run plan, nested probe, fallback icons (Phase 22)
+
+Scan stays read-only and offline. After a `.git` beacon, GitDock does a bounded nested probe (depth 3, 200 files, skip `.git` / `node_modules` / `target` / `.godot` / venv / vendor) so nested `project.godot` is found. `HostProfile` is PATH + Flatpak **directory** presence (no spawn). A deterministic `LaunchPlan` stores one argv plus `intent` / `caveat` (`gui-game`, `dev-server`, `cli`, `docs-only`, `inspect`). Missing Godot or a Cargo workspace without `default-run` leaves Launch empty; the UI Inspects (README) instead of a dead-end error. Icons never mount guessed `raw.githubusercontent.com` URLs: accent monogram first, local `tool_icon` only after decode. README prose skips HTML/badges/tables and unwraps `[text](url)`. UI motion is `transform`/`opacity` only, gated by `prefers-reduced-motion`.
+
+## SQLite + React/shadcn (Phase 23)
+
+The deterministic brain is unchanged: nested probe, `HostProfile`, single-argv `LaunchPlan`, Inspect fallback, prose extraction, no LLM/ML, no scan-time exec, no guessed GitHub icon URLs.
+
+Persistence is `gitdock.sqlite` (WAL, `foreign_keys=ON`, versioned `schema_migrations`). Tables: `tools` (full JSON record + query columns), `run_plans`, `citations`, `overrides`, `forgotten`, `scan_history`, `meta`. Writes use a transaction and return `Result` — never swallowed. Tauri commands that hit the DB are `async` and run `spawn_blocking`. `GITDOCK_DATA_DIR` is set from Tauri `app_data_dir()` at setup; CLI still uses XDG/`LOCALAPPDATA`.
+
+The desktop UI is React 18 + Vite + Tailwind + shadcn-style primitives (`src/`, tokens `#F5F4F0` / `#14110e`). Icons stay fallback-first with an off-DOM decode gate. Motion is `transform`/`opacity` with a global `prefers-reduced-motion` kill-switch. IPC command names are unchanged (`src/lib/ipc.ts`). `gitdock serve` still embeds the previous vanilla page from `legacy/` as a no-build HTTP fallback.
 
 ## Identity
 

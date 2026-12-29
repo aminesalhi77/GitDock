@@ -1,6 +1,6 @@
 # Build GitDock locally
 
-GitDock is a **Tauri v2** desktop app. The library crates (`gitdock-core`, `gitdock`) also build with plain Cargo.
+GitDock is a **Tauri v2** desktop app (React + Vite frontend). The library crates (`gitdock-core`, `gitdock`) also build with plain Cargo. `gitdock-core` uses `rusqlite` with the `bundled` feature (needs a C compiler).
 
 Requires:
 

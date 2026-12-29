@@ -4,6 +4,17 @@ use gitdock_core::config::AppConfig;
 use gitdock_core::discover::{DiscoverRelease, DiscoverRepo, DownloadProgress};
 use gitdock_core::service::AppState;
 use gitdock_core::tool::Tool;
+use tauri::Manager;
+
+async fn block_db<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
+}
 
 #[tauri::command(rename_all = "snake_case")]
 fn list_tools(state: tauri::State<Arc<AppState>>, q: Option<String>, filter: Option<String>) -> Vec<Tool> {
@@ -21,8 +32,9 @@ fn get_config(state: tauri::State<Arc<AppState>>) -> AppConfig {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn save_config(state: tauri::State<Arc<AppState>>, config: AppConfig) -> Result<(), String> {
-    state.put_config(config).map_err(|e| e.message().to_string())
+async fn save_config(state: tauri::State<'_, Arc<AppState>>, config: AppConfig) -> Result<(), String> {
+    let state = state.inner().clone();
+    block_db(move || state.put_config(config).map_err(|e| e.message().to_string())).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -32,8 +44,13 @@ fn scan_now(state: tauri::State<Arc<AppState>>) -> Result<(), String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn launch_tool(state: tauri::State<Arc<AppState>>, id: String, confirm: bool) -> Result<(), String> {
-    state.launch_id(&id, confirm).map_err(|e| e.message().to_string())
+async fn launch_tool(
+    state: tauri::State<'_, Arc<AppState>>,
+    id: String,
+    confirm: bool,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    block_db(move || state.launch_id(&id, confirm).map_err(|e| e.message().to_string())).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -45,30 +62,39 @@ fn pin_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, St
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn set_favorite(
-    state: tauri::State<Arc<AppState>>,
+async fn set_favorite(
+    state: tauri::State<'_, Arc<AppState>>,
     id: String,
     favorite: Option<bool>,
 ) -> Result<bool, String> {
-    state
-        .set_favorite(&id, favorite)
-        .map_err(|e| e.message().to_string())
+    let state = state.inner().clone();
+    block_db(move || {
+        state
+            .set_favorite(&id, favorite)
+            .map_err(|e| e.message().to_string())
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn forget_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
-    state.forget(&id).map_err(|e| e.message().to_string())
+async fn forget_tool(state: tauri::State<'_, Arc<AppState>>, id: String) -> Result<(), String> {
+    let state = state.inner().clone();
+    block_db(move || state.forget(&id).map_err(|e| e.message().to_string())).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn set_trusted(
-    state: tauri::State<Arc<AppState>>,
+async fn set_trusted(
+    state: tauri::State<'_, Arc<AppState>>,
     id: String,
     trusted: bool,
 ) -> Result<bool, String> {
-    state
-        .set_trusted(&id, trusted)
-        .map_err(|e| e.message().to_string())
+    let state = state.inner().clone();
+    block_db(move || {
+        state
+            .set_trusted(&id, trusted)
+            .map_err(|e| e.message().to_string())
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -79,20 +105,25 @@ fn open_editor(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), Str
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn check_updates(state: tauri::State<Arc<AppState>>) -> Result<usize, String> {
-    state.check_updates().map_err(|e| e.message().to_string())
+async fn check_updates(state: tauri::State<'_, Arc<AppState>>) -> Result<usize, String> {
+    let state = state.inner().clone();
+    block_db(move || state.check_updates().map_err(|e| e.message().to_string())).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn set_launch_opts(
-    state: tauri::State<Arc<AppState>>,
+async fn set_launch_opts(
+    state: tauri::State<'_, Arc<AppState>>,
     id: String,
     working_dir: Option<String>,
     env_vars: Option<std::collections::BTreeMap<String, String>>,
 ) -> Result<(), String> {
-    state
-        .set_launch_opts(&id, working_dir, env_vars.unwrap_or_default())
-        .map_err(|e| e.message().to_string())
+    let state = state.inner().clone();
+    block_db(move || {
+        state
+            .set_launch_opts(&id, working_dir, env_vars.unwrap_or_default())
+            .map_err(|e| e.message().to_string())
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -172,9 +203,13 @@ fn cancel_download(state: tauri::State<Arc<AppState>>) -> Result<(), String> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn tool_icon(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, String> {
-    let (bytes, ctype) = state.icon_bytes(&id).map_err(|e| e.message().to_string())?;
-    Ok(format!("data:{ctype};base64,{}", b64(&bytes)))
+async fn tool_icon(state: tauri::State<'_, Arc<AppState>>, id: String) -> Result<String, String> {
+    let state = state.inner().clone();
+    block_db(move || {
+        let (bytes, ctype) = state.icon_bytes(&id).map_err(|e| e.message().to_string())?;
+        Ok(format!("data:{ctype};base64,{}", b64(&bytes)))
+    })
+    .await
 }
 
 fn b64(bytes: &[u8]) -> String {
@@ -205,10 +240,17 @@ fn b64(bytes: &[u8]) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let state = Arc::new(AppState::load());
-    state.start_scan();
     tauri::Builder::default()
-        .manage(state)
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_data_dir() {
+                std::fs::create_dir_all(&dir)?;
+                std::env::set_var("GITDOCK_DATA_DIR", &dir);
+            }
+            let state = Arc::new(AppState::load());
+            state.start_scan();
+            app.manage(state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_tools,
             get_status,

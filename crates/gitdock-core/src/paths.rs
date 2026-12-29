@@ -45,6 +45,9 @@ pub fn gitdock_config_dir() -> PathBuf {
 }
 
 pub fn gitdock_data_dir() -> PathBuf {
+    if let Some(p) = env::var_os("GITDOCK_DATA_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(p);
+    }
     #[cfg(target_os = "windows")]
     {
         env::var_os("LOCALAPPDATA")
@@ -62,6 +65,10 @@ pub fn gitdock_data_dir() -> PathBuf {
 
 pub fn index_path() -> PathBuf {
     gitdock_data_dir().join("index.json")
+}
+
+pub fn db_path() -> PathBuf {
+    gitdock_data_dir().join("gitdock.sqlite")
 }
 
 pub fn config_path() -> PathBuf {

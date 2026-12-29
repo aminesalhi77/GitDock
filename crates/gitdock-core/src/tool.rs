@@ -57,6 +57,7 @@ pub enum Runtime {
     Python,
     Node,
     Go,
+    Godot,
     Shell,
     Appimage,
     DesktopEntry,
@@ -71,6 +72,7 @@ impl Runtime {
             Self::Python => "python",
             Self::Node => "node",
             Self::Go => "go",
+            Self::Godot => "godot",
             Self::Shell => "shell",
             Self::Appimage => "appimage",
             Self::DesktopEntry => "desktop-entry",
@@ -84,6 +86,7 @@ impl Runtime {
             Self::Python => "Python",
             Self::Node => "Node",
             Self::Go => "Go",
+            Self::Godot => "Godot",
             Self::Shell => "Shell",
             Self::Appimage => "AppImage",
             Self::DesktopEntry => "Desktop",
@@ -95,6 +98,34 @@ impl Runtime {
 impl std::fmt::Display for Runtime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// How GitDock should treat Launch for this tool. Stored on the index record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunIntent {
+    #[default]
+    Unknown,
+    Inspect,
+    GuiGame,
+    DevServer,
+    Cli,
+    DocsOnly,
+    OpenProject,
+}
+
+impl RunIntent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Inspect => "inspect",
+            Self::GuiGame => "gui-game",
+            Self::DevServer => "dev-server",
+            Self::Cli => "cli",
+            Self::DocsOnly => "docs-only",
+            Self::OpenProject => "open-project",
+        }
     }
 }
 
@@ -126,6 +157,41 @@ pub struct Tool {
     pub working_dir: Option<String>,
     #[serde(default)]
     pub env_vars: BTreeMap<String, String>,
+    #[serde(default)]
+    pub intent: RunIntent,
+    #[serde(default)]
+    pub caveat: Option<String>,
+    /// Read-only evidence for the run plan (paths + notes). Never includes file contents.
+    #[serde(default)]
+    pub citations: Vec<Citation>,
+    /// `cli` | `gui` | `game` | `web` | `library` | `docs`
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub framework: Option<String>,
+    #[serde(default)]
+    pub entry_path: Option<String>,
+    /// `ready` | `missing-runtime` | `inspect`
+    #[serde(default)]
+    pub plan_status: String,
+    #[serde(default)]
+    pub host_needs: Vec<HostNeed>,
+}
+
+/// Host tool required by the run plan (PATH / Flatpak presence only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct HostNeed {
+    pub name: String,
+    pub found: bool,
+}
+
+/// Deterministic evidence that produced a run plan. No file bodies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Citation {
+    pub kind: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    pub note: String,
 }
 
 fn default_clone_count() -> u32 {
@@ -156,6 +222,14 @@ impl Default for Tool {
             clone_count: 1,
             working_dir: None,
             env_vars: BTreeMap::new(),
+            intent: RunIntent::Unknown,
+            caveat: None,
+            citations: Vec::new(),
+            role: String::new(),
+            framework: None,
+            entry_path: None,
+            plan_status: String::new(),
+            host_needs: Vec::new(),
         }
     }
 }
@@ -214,6 +288,9 @@ pub fn detect_runtime(kind: ToolKind, path: &Path) -> Runtime {
     }
     if dir.join("go.mod").is_file() {
         return Runtime::Go;
+    }
+    if dir.join("project.godot").is_file() {
+        return Runtime::Godot;
     }
     if dir.join("package.json").is_file() {
         return Runtime::Node;
@@ -314,6 +391,14 @@ mod tests {
         let dir = tmp();
         fs::write(dir.join("Cargo.toml"), "[package]\nname=\"x\"\n").unwrap();
         assert_eq!(detect_runtime(ToolKind::Repo, &dir), Runtime::Rust);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_from_godot_project() {
+        let dir = tmp();
+        fs::write(dir.join("project.godot"), "config_version=5\n").unwrap();
+        assert_eq!(detect_runtime(ToolKind::Repo, &dir), Runtime::Godot);
         let _ = fs::remove_dir_all(&dir);
     }
 

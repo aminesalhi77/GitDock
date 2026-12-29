@@ -9,8 +9,8 @@ use crate::paths::{gitdock_data_dir, index_path};
 use crate::time::now_iso8601;
 use crate::tool::Tool;
 
-/// JSON document store with SQLite-like upsert/prune/override semantics.
-/// See DECISIONS.md: crates.io is unreachable, so rusqlite is not vendored.
+/// In-memory index. Persistence is SQLite via [`crate::store::Store`]
+/// (`gitdock.sqlite` under the data dir). `save_to` still writes JSON for tests.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ToolIndex {
     pub version: u32,
@@ -35,7 +35,32 @@ pub struct UserOverride {
 
 impl ToolIndex {
     pub fn load() -> Result<Self> {
-        Self::load_from(&index_path())
+        let db = crate::paths::db_path();
+        match crate::store::Store::open(&db) {
+            Ok(store) => {
+                let idx = store.load_index()?;
+                if idx.tools.is_empty() {
+                    let json = index_path();
+                    if json.exists() {
+                        let legacy = Self::load_from(&json)?;
+                        if !legacy.tools.is_empty() {
+                            let mut store = store;
+                            store.replace_index(&legacy)?;
+                            return Ok(legacy);
+                        }
+                    }
+                }
+                Ok(idx)
+            }
+            Err(e) => {
+                let json = index_path();
+                if json.exists() {
+                    Self::load_from(&json)
+                } else {
+                    Err(e)
+                }
+            }
+        }
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -51,7 +76,8 @@ impl ToolIndex {
     }
 
     pub fn save(&self) -> Result<()> {
-        self.save_to(&index_path())
+        let mut store = crate::store::Store::open(&crate::paths::db_path())?;
+        store.replace_index(self)
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {

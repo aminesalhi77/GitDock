@@ -4,7 +4,7 @@
 
 A cross-platform desktop application that scans the home directory, detects tools that came from GitHub, indexes them as launchable entries, shows them in a searchable icon grid (or compact list), and pins them as desktop / Start Menu / Applications entries.
 
-**Architecture:** `crates/gitdock-core` (scan, index, launch, pin) → Tauri v2 IPC in `src-tauri/` → HTML/CSS/JS UI in `src/`. Optional `gitdock serve` is a localhost HTTP fallback of the same UI, not the desktop app.
+**Architecture:** `crates/gitdock-core` (deterministic scan, HostProfile, LaunchPlan, SQLite index) → Tauri v2 IPC in `src-tauri/` → React + Vite + Tailwind + shadcn/ui in `src/`. Optional `gitdock serve` is a localhost HTTP fallback (`legacy/`), not the desktop app. The scanner never uses an LLM, never executes candidates, and never guesses `raw.githubusercontent.com` icon URLs.
 
 ## Desktop app (Tauri v2)
 
@@ -88,7 +88,7 @@ Mandatory excludes include `.git/**` (config is read, objects are not walked), `
 - GUI binaries and `.desktop` entries run directly.
 - CLI tools open `$TERMINAL`, then a platform fallback: Linux `x-terminal-emulator` / `gnome-terminal` / `konsole` / `alacritty` / `kitty` / `xterm`; macOS Terminal.app; Windows `wt` / PowerShell / `cmd`.
 - AppImages are marked executable and run; a missing FUSE layer is reported clearly.
-- A repo with no binary opens the README or the GitHub page.
+- A repo with no runnable command Inspects (opens the README or GitHub page) and shows an explicit caveat — missing Godot, docs-only, or a Cargo workspace without `default-run`. README files and random helper `.py` scripts are never treated as Launch.
 - macOS `.app` is opened with `open -a`.
 
 ## Pin to desktop
