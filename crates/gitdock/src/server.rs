@@ -186,6 +186,50 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
         ("POST", "/api/open-folder") => map_id(body, |id, _| map_err(state.open_folder_id(id))),
         ("POST", "/api/open-readme") => map_id(body, |id, _| map_err(state.open_readme_id(id))),
         ("POST", "/api/open-github") => map_id(body, |id, _| map_err(state.open_github_id(id))),
+        ("GET", "/api/discover") => {
+            let q = query_param(query, "q").unwrap_or_default();
+            let category = query_param(query, "category").unwrap_or_else(|| "all".into());
+            match state.discover_search(&q, &category) {
+                Ok(v) => match serde_json::to_vec(&v) {
+                    Ok(b) => (200, "application/json", b),
+                    Err(e) => json_err(500, &e.to_string()),
+                },
+                Err(e) => discover_err(e.message()),
+            }
+        }
+        ("GET", "/api/discover/assets") => {
+            let owner = query_param(query, "owner").unwrap_or_default();
+            let repo = query_param(query, "repo").unwrap_or_default();
+            match state.discover_assets(&owner, &repo) {
+                Ok(v) => match serde_json::to_vec(&v) {
+                    Ok(b) => (200, "application/json", b),
+                    Err(e) => json_err(500, &e.to_string()),
+                },
+                Err(e) => discover_err(e.message()),
+            }
+        }
+        ("POST", "/api/discover/download") => match serde_json::from_slice::<DownloadBody>(body) {
+            Ok(d) => match state.start_download(
+                d.url,
+                d.filename,
+                d.owner,
+                d.repo,
+                d.description,
+                d.extract,
+            ) {
+                Ok(()) => json_ok(json!({"ok": true})),
+                Err(e) => json_err(400, e.message()),
+            },
+            Err(e) => json_err(400, &e.to_string()),
+        },
+        ("GET", "/api/discover/progress") => match serde_json::to_vec(&state.download_progress()) {
+            Ok(v) => (200, "application/json", v),
+            Err(e) => json_err(500, &e.to_string()),
+        },
+        ("POST", "/api/discover/cancel") => {
+            state.cancel_download();
+            json_ok(json!({"ok": true}))
+        }
         ("GET", "/api/icon") => {
             let Some(id) = query_param(query, "id") else {
                 return json_err(400, "missing id");
@@ -196,6 +240,28 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
             }
         }
         _ => (404, "text/plain; charset=utf-8", b"not found".to_vec()),
+    }
+}
+
+#[derive(Deserialize)]
+struct DownloadBody {
+    url: String,
+    filename: String,
+    owner: String,
+    repo: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    extract: bool,
+}
+
+fn discover_err(msg: &str) -> (u16, &'static str, Vec<u8>) {
+    if msg.to_ascii_lowercase().contains("rate limit") {
+        json_err(429, msg)
+    } else if msg.contains("enter a search") || msg.contains("invalid") {
+        json_err(400, msg)
+    } else {
+        json_err(500, msg)
     }
 }
 
@@ -310,6 +376,7 @@ fn write_response(
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        429 => "Too Many Requests",
         _ => "Error",
     };
     let header = format!(

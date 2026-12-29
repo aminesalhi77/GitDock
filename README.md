@@ -76,6 +76,7 @@ Mandatory excludes include `.git/**` (config is read, objects are not walked), `
 
 - Scanning is read-only. GitDock never executes candidate binaries, scripts, or README-suggested install commands during a scan.
 - GitHub metadata is off by default. When enabled, GitDock requests `https://api.github.com/repos/owner/repo` only. Local paths and file contents are never sent.
+- Discover talks to GitHub only after you search or click Download. There is no clone/fork/PR UI. Downloads are never executed automatically and enter the index as untrusted.
 - “Check updates” is optional and separate from scanning. It runs `git fetch --dry-run` on detected git repos only.
 - No telemetry.
 - Untrusted tools require an in-app confirmation that shows the exact command. Trust is stored per tool id.

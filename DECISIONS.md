@@ -56,6 +56,18 @@ Light `#F5F4F0` / dark `#14110e`, 1px borders, Lucide-style inline SVG, orange o
 
 Dual-licensed MIT OR Apache-2.0.
 
+## Discover and downloads (Phase 19)
+
+Discover is an opt-in GitHub search UI. The scanner stays offline. Network happens only after the user opens Discover and searches, or clicks Download. There is no clone, fork, pull, push, or PR UI.
+
+Release assets are scored for the host OS/arch (Linux AppImage/tar.gz, macOS dmg, Windows msi/exe). Downloads stream to a `.part` file in `~/Applications/GitDock` on macOS when that folder exists, otherwise `~/.local/share/gitdock/downloads`. Names are sanitized (no `..` / separators). Archives are listed first and rejected on zip-slip. SHA-256 is checked when a checksum asset is present. Failures delete the partial file. Binaries are never executed on download; the index records them as `untrusted` with a `downloaded` tag so a later scan does not drop them.
+
+GitHub HTTP uses `curl` to `api.github.com` (plus GitHub release CDNs for assets). An optional token lives in `config.json` only and is never written to the git repo or logs. Search/release JSON is cached in memory for three minutes. Rate-limit responses surface in the Discover banner.
+
+## Color accents (Phase 19)
+
+`AppConfig.accent` is one of `terracotta` (default), `ocean`, `forest`, `amber`, `violet`, `slate`, plus `system` (theme tokens, terracotta fallback). The UI sets `data-accent` and CSS variables `--accent`, `--accent-hover`, `--accent-soft`, `--accent-text` so primary buttons stay contrast-safe on light `#F5F4F0` and dark `#14110e`. The choice is stored in `config.json` and `localStorage` (`gitdock.accent`). `prefers-reduced-motion` disables animation. Tauri CSP stays least-privilege (`object-src 'none'`, `base-uri 'self'`, `form-action 'none'`); the webview never connects to GitHub.
+
 ## Identity
 
 Authors are “GitDock Contributors”.
