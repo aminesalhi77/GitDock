@@ -121,7 +121,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
     for (dir, path) in appimage_list {
         let root = owning_root(&path, &opts.roots);
         let name = file_stem_name(&path);
-        let (owner, repo, remote) = github_from_dir(dirs.get(&dir));
+        let (owner, repo, remote) = github_from_dir(&dir, dirs.get(&dir));
         let mut tags = vec!["appimage".into()];
         if owner.is_some() {
             tags.push("github".into());
@@ -162,7 +162,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
     for (dir, path) in bundle_list {
         let root = owning_root(&path, &opts.roots);
         let name = file_stem_name(&path);
-        let (owner, repo, remote) = github_from_dir(dirs.get(&dir));
+        let (owner, repo, remote) = github_from_dir(&dir, dirs.get(&dir));
         let mut tags = vec!["app".into()];
         if owner.is_some() {
             tags.push("github".into());
@@ -281,11 +281,9 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             continue;
         }
         let info = dirs.get(&dir).expect("dir present");
-        let (owner, repo) = info
-            .github_from_text
-            .first()
-            .cloned()
-            .unwrap_or_default();
+        let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
+            continue;
+        };
         let launch = pick_launch(info, &claimed_files);
         let (launch_command, launch_mode) = match &launch {
             Some((p, mode)) => {
@@ -306,12 +304,9 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             name,
             path: dir.to_string_lossy().into_owned(),
             kind: ToolKind::Repo,
-            github_owner: if owner.is_empty() { None } else { Some(owner) },
-            github_repo: if repo.is_empty() { None } else { Some(repo) },
-            remote_url: info
-                .github_from_text
-                .first()
-                .map(|(o, r)| format!("https://github.com/{o}/{r}")),
+            github_owner: if owner.is_empty() { None } else { Some(owner.clone()) },
+            github_repo: if repo.is_empty() { None } else { Some(repo.clone()) },
+            remote_url: Some(format!("https://github.com/{owner}/{repo}")),
             description: info.description.clone(),
             icon_path: info
                 .icon_path
@@ -341,7 +336,9 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             continue;
         }
         let info = dirs.get(&dir).expect("dir present");
-        let (owner, repo) = info.github_from_text.first().cloned().unwrap_or_default();
+        let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
+            continue;
+        };
         let launch = pick_launch(info, &claimed_files);
         let (launch_command, launch_mode) = match &launch {
             Some((p, mode)) => {
@@ -402,7 +399,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             continue;
         }
         let info = dirs.get(&dir);
-        let (owner, repo, remote) = github_from_dir(info);
+        let (owner, repo, remote) = github_from_dir(&dir, info);
         let name = file_stem_name(&path);
         tools.push(Tool {
             id: stable_id(ToolKind::Script.as_str(), &path.to_string_lossy()),
@@ -773,7 +770,34 @@ fn pick_launch(info: &DirInfo, claimed: &HashSet<PathBuf>) -> Option<(PathBuf, L
     None
 }
 
-fn github_from_dir(info: Option<&DirInfo>) -> (Option<String>, Option<String>, Option<String>) {
+fn preferred_github(dir: &Path, pairs: &[(String, String)]) -> Option<(String, String)> {
+    if pairs.is_empty() {
+        return None;
+    }
+    let name = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let name = name.trim_end_matches(".git");
+    let mut unique: Vec<(String, String)> = Vec::new();
+    for p in pairs {
+        if !unique.iter().any(|u| u == p) {
+            unique.push(p.clone());
+        }
+    }
+    if let Some(hit) = unique
+        .iter()
+        .find(|(_, r)| r.eq_ignore_ascii_case(name))
+    {
+        return Some(hit.clone());
+    }
+    if unique.len() == 1 {
+        return unique.pop();
+    }
+    None
+}
+
+fn github_from_dir(dir: &Path, info: Option<&DirInfo>) -> (Option<String>, Option<String>, Option<String>) {
     let Some(info) = info else {
         return (None, None, None);
     };
@@ -782,7 +806,7 @@ fn github_from_dir(info: Option<&DirInfo>) -> (Option<String>, Option<String>, O
             return (Some(o), Some(r), Some(origin.clone()));
         }
     }
-    if let Some((o, r)) = info.github_from_text.first() {
+    if let Some((o, r)) = preferred_github(dir, &info.github_from_text) {
         return (
             Some(o.clone()),
             Some(r.clone()),
@@ -1118,6 +1142,31 @@ mod tests {
             &allowed
         ));
         assert!(should_skip_dir(&home.join(".npm"), home, &allowed));
+    }
+
+    #[test]
+    #[test]
+    fn preferred_github_ignores_noisy_readme_mentions() {
+        let dir = Path::new("/home/me/Projects/hello");
+        let one = vec![("acme".into(), "hello".into())];
+        assert_eq!(
+            preferred_github(dir, &one),
+            Some(("acme".into(), "hello".into()))
+        );
+        let many = vec![
+            ("other".into(), "leftpad".into()),
+            ("acme".into(), "hello".into()),
+            ("mirror".into(), "hello-fork".into()),
+        ];
+        assert_eq!(
+            preferred_github(dir, &many),
+            Some(("acme".into(), "hello".into()))
+        );
+        let noisy = vec![
+            ("a".into(), "one".into()),
+            ("b".into(), "two".into()),
+        ];
+        assert_eq!(preferred_github(dir, &noisy), None);
     }
 
     #[test]

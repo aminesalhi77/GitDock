@@ -4,11 +4,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use gitdock_core::config::AppConfig;
+use gitdock_core::config::{is_loopback_bind, AppConfig};
 use gitdock_core::service::AppState;
 use gitdock_core::Error;
 use serde::Deserialize;
 use serde_json::json;
+
+const MAX_BODY: usize = 256 * 1024;
 
 const INDEX_HTML: &str = include_str!("../../../src/index.html");
 const APP_CSS: &str = include_str!("../../../src/app.css");
@@ -16,6 +18,12 @@ const APP_JS: &str = include_str!("../../../src/app.js");
 
 pub fn run(cfg: AppConfig) -> Result<(), String> {
     let bind = cfg.bind.clone();
+    if !is_loopback_bind(&bind) {
+        return Err(
+            "gitdock serve only binds loopback (127.0.0.1 or [::1]); refusing non-local bind"
+                .into(),
+        );
+    }
     let watch = cfg.watch;
     let state = Arc::new(AppState::load());
     {
@@ -93,6 +101,14 @@ fn handle_client(mut stream: TcpStream, state: &Arc<AppState>) -> Result<(), Str
         if let Some(v) = lower.strip_prefix("content-length:") {
             content_length = v.trim().parse().unwrap_or(0);
         }
+    }
+    if content_length > MAX_BODY {
+        return write_response(
+            &mut stream,
+            413,
+            "application/json",
+            br#"{"error":"request too large"}"#,
+        );
     }
     let mut body = buf[header_end..].to_vec();
     while body.len() < content_length {
@@ -376,14 +392,104 @@ fn write_response(
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        413 => "Payload Too Large",
         429 => "Too Many Requests",
         _ => "Error",
     };
     let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes()).map_err(|e| e.to_string())?;
     stream.write_all(body).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IPC_COMMANDS: &[&str] = &[
+        "list_tools",
+        "get_status",
+        "get_config",
+        "save_config",
+        "scan_now",
+        "launch_tool",
+        "pin_tool",
+        "set_favorite",
+        "forget_tool",
+        "set_trusted",
+        "open_editor",
+        "check_updates",
+        "set_launch_opts",
+        "open_folder",
+        "open_readme",
+        "open_github",
+        "tool_icon",
+        "discover_search",
+        "discover_assets",
+        "start_download",
+        "download_progress",
+        "cancel_download",
+    ];
+
+    const HTTP_ROUTES: &[&str] = &[
+        "/api/tools",
+        "/api/status",
+        "/api/config",
+        "/api/scan",
+        "/api/launch",
+        "/api/pin",
+        "/api/favorite",
+        "/api/forget",
+        "/api/trust",
+        "/api/open-editor",
+        "/api/check-updates",
+        "/api/launch-opts",
+        "/api/open-folder",
+        "/api/open-readme",
+        "/api/open-github",
+        "/api/icon",
+        "/api/discover",
+        "/api/discover/assets",
+        "/api/discover/download",
+        "/api/discover/progress",
+        "/api/discover/cancel",
+    ];
+
+    #[test]
+    fn ipc_http_js_command_parity() {
+        let http = include_str!("server.rs");
+        let tauri = include_str!("../../../src-tauri/src/lib.rs");
+        let js = include_str!("../../../src/app.js");
+        for cmd in IPC_COMMANDS {
+            assert!(
+                tauri.contains(&format!("fn {cmd}")),
+                "tauri missing {cmd}"
+            );
+            assert!(
+                js.contains(&format!("\"{cmd}\"")),
+                "app.js missing {cmd}"
+            );
+        }
+        for route in HTTP_ROUTES {
+            assert!(http.contains(&format!("\"{route}\"")), "http missing {route}");
+        }
+        assert!(
+            http.contains("Connection: close\\r\\n\\r\\n"),
+            "response headers must close without extra origin header"
+        );
+        assert!(http.contains("MAX_BODY"));
+        assert!(js.contains("extract: !!args.extract"));
+        assert!(tauri.contains("extract: Option<bool>"));
+    }
+
+    #[test]
+    fn download_body_fields() {
+        let raw = r#"{"url":"https://github.com/a/b/releases/download/v1/x","filename":"x","owner":"a","repo":"b"}"#;
+        let d: DownloadBody = serde_json::from_str(raw).unwrap();
+        assert_eq!(d.owner, "a");
+        assert!(!d.extract);
+    }
 }

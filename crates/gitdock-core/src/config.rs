@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 
@@ -6,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Result;
 use crate::paths::{config_path, gitdock_config_dir};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
     pub scan_roots: Vec<PathBuf>,
@@ -116,6 +117,53 @@ impl AppConfig {
     pub fn accent_or_default(&self) -> String {
         normalize_accent(&self.accent)
     }
+
+    /// Backup/export JSON without `github_token` or any auth secret.
+    pub fn export_public(&self) -> serde_json::Value {
+        let mut v = serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}));
+        if let Some(obj) = v.as_object_mut() {
+            obj.remove("github_token");
+            obj.insert(
+                "github_token_set".into(),
+                serde_json::Value::Bool(!self.github_token.is_empty()),
+            );
+        }
+        v
+    }
+}
+
+impl fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("scan_roots", &self.scan_roots)
+            .field("include_unknown_executables", &self.include_unknown_executables)
+            .field("github_metadata", &self.github_metadata)
+            .field("theme", &self.theme)
+            .field("accent", &self.accent)
+            .field("watch", &self.watch)
+            .field("bind", &self.bind)
+            .field("download_dir", &self.download_dir)
+            .field(
+                "github_token",
+                &if self.github_token.is_empty() {
+                    ""
+                } else {
+                    "[redacted]"
+                },
+            )
+            .finish()
+    }
+}
+
+/// `gitdock serve` only accepts loopback hosts.
+pub fn is_loopback_bind(bind: &str) -> bool {
+    let bind = bind.trim();
+    let host = if let Some(rest) = bind.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        bind.rsplit_once(':').map(|(h, _)| h).unwrap_or(bind)
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
 }
 
 #[cfg(test)]
@@ -133,5 +181,28 @@ mod tests {
         assert_eq!(normalize_accent("nope"), "terracotta");
         assert_eq!(normalize_accent("system"), "system");
         assert!(json.contains("\"accent\":\"violet\""));
+    }
+
+    #[test]
+    fn export_public_omits_github_token() {
+        let mut cfg = AppConfig::default();
+        cfg.github_token = "ghp_secret_value_do_not_leak".into();
+        let v = cfg.export_public();
+        let json = serde_json::to_string(&v).unwrap();
+        assert!(!json.contains("ghp_secret_value_do_not_leak"));
+        assert!(!json.contains("github_token"));
+        assert_eq!(v["github_token_set"], true);
+        let dbg = format!("{cfg:?}");
+        assert!(!dbg.contains("ghp_secret_value_do_not_leak"));
+        assert!(dbg.contains("[redacted]"));
+    }
+
+    #[test]
+    fn loopback_bind_only() {
+        assert!(is_loopback_bind("127.0.0.1:4781"));
+        assert!(is_loopback_bind("localhost:4781"));
+        assert!(is_loopback_bind("[::1]:4781"));
+        assert!(!is_loopback_bind("0.0.0.0:4781"));
+        assert!(!is_loopback_bind("192.168.1.2:4781"));
     }
 }

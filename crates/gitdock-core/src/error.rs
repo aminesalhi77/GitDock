@@ -18,6 +18,15 @@ impl Error {
     }
 }
 
+/// Strip a secret from user-facing text. Empty secrets are a no-op.
+pub fn redact_secret(text: &str, secret: &str) -> String {
+    let secret = secret.trim();
+    if secret.is_empty() {
+        return text.to_string();
+    }
+    text.replace(secret, "[redacted]")
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
@@ -39,3 +48,16 @@ impl From<serde_json::Error> for Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redact_strips_token() {
+        let s = redact_secret("Authorization: Bearer ghp_secret123 failed", "ghp_secret123");
+        assert!(!s.contains("ghp_secret123"));
+        assert!(s.contains("[redacted]"));
+        assert_eq!(redact_secret("ok", ""), "ok");
+    }
+}

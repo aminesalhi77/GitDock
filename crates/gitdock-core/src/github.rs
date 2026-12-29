@@ -47,7 +47,11 @@ pub fn github_get(url: &str, token: Option<&str>) -> Result<String> {
         return Err(Error::new("404"));
     }
     if code != "200" {
-        return Err(Error::new(format!("GitHub request failed ({code})")));
+        let msg = crate::error::redact_secret(
+            &format!("GitHub request failed ({code})"),
+            token.unwrap_or(""),
+        );
+        return Err(Error::new(msg));
     }
     Ok(body)
 }

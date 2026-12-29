@@ -54,6 +54,9 @@ pub struct DownloadProgress {
     pub total: u64,
     pub message: String,
     pub path: Option<String>,
+    /// `none`, `verified`, `unverified`, `mismatch`, or empty.
+    #[serde(default)]
+    pub checksum: String,
 }
 
 impl Default for DownloadProgress {
@@ -64,6 +67,7 @@ impl Default for DownloadProgress {
             total: 0,
             message: String::new(),
             path: None,
+            checksum: String::new(),
         }
     }
 }
@@ -541,14 +545,63 @@ fn is_archive_name(name: &str) -> bool {
     n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") || n.ends_with(".zip")
 }
 
-fn archive_paths_unsafe(listing: &str) -> bool {
+/// True if an archive member path is zip-slip, absolute, or a drive-prefixed path.
+pub fn archive_path_unsafe(raw: &str) -> bool {
+    let p = raw.trim().trim_matches('"');
+    if p.is_empty() {
+        return false;
+    }
+    let p = p.split(" -> ").next().unwrap_or(p).trim();
+    let n = p.replace('\\', "/");
+    if n.contains("..") {
+        return true;
+    }
+    if n.starts_with('/') {
+        return true;
+    }
+    n.len() >= 2 && n.as_bytes()[1] == b':'
+}
+
+fn entry_is_link(type_ch: char) -> bool {
+    matches!(type_ch, 'l' | 'h' | 's' | 'L' | 'H')
+}
+
+/// Parse GNU/BSD `tar -tvf` or `unzip -Z` lines. Rejects links and unsafe names.
+pub fn archive_listing_unsafe(listing: &str) -> bool {
     listing.lines().filter(|l| !l.trim().is_empty()).any(|line| {
-        let p = line.trim();
-        p.contains("..")
-            || p.starts_with('/')
-            || p.starts_with('\\')
-            || (p.len() >= 2 && p.as_bytes()[1] == b':')
+        let line = line.trim();
+        if line.starts_with("Archive:") || line.starts_with("Zip file") {
+            return false;
+        }
+        let first = line.chars().next().unwrap_or(' ');
+        if entry_is_link(first) {
+            return true;
+        }
+        let name = listing_entry_name(line);
+        archive_path_unsafe(&name)
     })
+}
+
+fn listing_entry_name(line: &str) -> String {
+    let line = line.trim();
+    if let Some((_, rest)) = line.split_once(" -> ") {
+        let left = line[..line.len() - rest.len() - 4].trim();
+        return left
+            .rsplit_once(' ')
+            .map(|(_, n)| n.to_string())
+            .unwrap_or_else(|| left.to_string());
+    }
+    if line.starts_with('-')
+        || line.starts_with('d')
+        || line.starts_with('l')
+        || line.starts_with('h')
+    {
+        return line
+            .rsplit_once(' ')
+            .map(|(_, n)| n.to_string())
+            .unwrap_or_else(|| line.to_string());
+    }
+    line.to_string()
 }
 
 pub fn safe_extract(archive: &Path, dest: &Path) -> Result<PathBuf> {
@@ -562,6 +615,8 @@ pub fn safe_extract(archive: &Path, dest: &Path) -> Result<PathBuf> {
     } else {
         return Err(Error::new("not an archive"));
     }
+    reject_extracted_links(dest)?;
+    strip_exec_bits(dest)?;
     Ok(dest.to_path_buf())
 }
 
@@ -572,15 +627,15 @@ fn extract_tar(archive: &Path, dest: &Path) -> Result<()> {
         return Err(Error::new("tar is not available"));
     };
     let list = Command::new(tar)
-        .args(["-tf", &archive.to_string_lossy()])
+        .args(["-tvf", &archive.to_string_lossy()])
         .output()
         .map_err(|e| Error::new(e.to_string()))?;
     if !list.status.success() {
         return Err(Error::new("could not list archive"));
     }
     let listing = String::from_utf8_lossy(&list.stdout);
-    if archive_paths_unsafe(&listing) {
-        return Err(Error::new("archive rejected (unsafe paths)"));
+    if listing.trim().is_empty() || archive_listing_unsafe(&listing) {
+        return Err(Error::new("archive rejected (unsafe paths or links)"));
     }
     let st = Command::new(tar)
         .args(["-xf", &archive.to_string_lossy(), "-C", &dest.to_string_lossy()])
@@ -600,7 +655,7 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
         return Err(Error::new("unzip is not available"));
     };
     let list = Command::new(unzip)
-        .args(["-Z1", &archive.to_string_lossy()])
+        .args(["-Z", &archive.to_string_lossy()])
         .output()
         .map_err(|e| Error::new(e.to_string()))?;
     let listing = if list.status.success() {
@@ -608,8 +663,8 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     } else {
         String::new()
     };
-    if !listing.is_empty() && archive_paths_unsafe(&listing) {
-        return Err(Error::new("archive rejected (unsafe paths)"));
+    if listing.trim().is_empty() || archive_listing_unsafe(&listing) {
+        return Err(Error::new("archive rejected (unsafe paths or links)"));
     }
     let st = Command::new(unzip)
         .args([
@@ -628,13 +683,77 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     }
 }
 
+fn reject_extracted_links(root: &Path) -> Result<()> {
+    fn walk(p: &Path) -> Result<()> {
+        let rd = match fs::read_dir(p) {
+            Ok(r) => r,
+            Err(e) => return Err(Error::from(e)),
+        };
+        for ent in rd {
+            let ent = ent?;
+            let path = ent.path();
+            let ft = ent.file_type()?;
+            if ft.is_symlink() {
+                let _ = fs::remove_file(&path);
+                return Err(Error::new("archive rejected (symlink)"));
+            }
+            if ft.is_dir() {
+                walk(&path)?;
+            }
+        }
+        Ok(())
+    }
+    walk(root)
+}
+
+/// Extracted files stay non-executable until the user trusts/launches them.
+fn strip_exec_bits(root: &Path) -> Result<()> {
+    fn walk(p: &Path) -> Result<()> {
+        for ent in fs::read_dir(p)? {
+            let ent = ent?;
+            let path = ent.path();
+            let ft = ent.file_type()?;
+            if ft.is_dir() {
+                walk(&path)?;
+                continue;
+            }
+            if ft.is_symlink() {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut perms = fs::metadata(&path)?.permissions();
+                perms.set_mode(perms.mode() & 0o644);
+                fs::set_permissions(&path, perms)?;
+            }
+        }
+        Ok(())
+    }
+    walk(root)
+}
+
+pub fn cleanup_part_files(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        let name = ent.file_name();
+        if name.to_string_lossy().ends_with(".part") {
+            let _ = fs::remove_file(ent.path());
+        }
+    }
+}
+
 /// Download an asset into `dest_dir`. Never executes the file.
+/// `checksum_listed` is true when a checksum asset existed on the release.
 pub fn download_asset(
     url: &str,
     filename: &str,
     dest_dir: &Path,
     token: Option<&str>,
     checksum_hex: Option<&str>,
+    checksum_listed: bool,
     extract: bool,
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(&DownloadProgress),
@@ -643,24 +762,39 @@ pub fn download_asset(
     fs::create_dir_all(dest_dir)?;
     let dest = dest_dir.join(&safe);
     if !is_under(&dest, dest_dir) {
+        cleanup_part_files(dest_dir);
         return Err(Error::new("refusing path outside download folder"));
     }
+    let mut checksum_state = if checksum_hex.is_some() {
+        "pending"
+    } else if checksum_listed {
+        "unverified"
+    } else {
+        "none"
+    };
+    let path_s = dest.to_string_lossy().into_owned();
     on_progress(&DownloadProgress {
         status: "downloading".into(),
         bytes: 0,
         total: 0,
         message: format!("Downloading {safe}"),
-        path: Some(dest.to_string_lossy().into_owned()),
+        path: Some(path_s.clone()),
+        checksum: checksum_state.into(),
     });
-    curl_download(url, &dest, token, cancel, |bytes| {
+    if let Err(e) = curl_download(url, &dest, token, cancel, |bytes| {
         on_progress(&DownloadProgress {
             status: "downloading".into(),
             bytes,
             total: 0,
             message: format!("Downloading {safe}"),
-            path: Some(dest.to_string_lossy().into_owned()),
+            path: Some(path_s.clone()),
+            checksum: checksum_state.into(),
         });
-    })?;
+    }) {
+        cleanup_part_files(dest_dir);
+        let _ = fs::remove_file(&dest);
+        return Err(e);
+    }
     if let Some(expect) = checksum_hex {
         let size = dest.metadata().map(|m| m.len()).unwrap_or(0);
         on_progress(&DownloadProgress {
@@ -668,13 +802,29 @@ pub fn download_asset(
             bytes: size,
             total: size,
             message: "Verifying SHA-256".into(),
-            path: Some(dest.to_string_lossy().into_owned()),
+            path: Some(path_s.clone()),
+            checksum: "pending".into(),
         });
-        let got = sha256_file(&dest)?;
-        if got != expect.to_ascii_lowercase() {
-            let _ = fs::remove_file(&dest);
-            return Err(Error::new("SHA-256 mismatch; file deleted"));
+        match sha256_file(&dest) {
+            Ok(got) if got == expect.to_ascii_lowercase() => {
+                checksum_state = "verified";
+            }
+            Ok(_) | Err(_) => {
+                let _ = fs::remove_file(&dest);
+                cleanup_part_files(dest_dir);
+                on_progress(&DownloadProgress {
+                    status: "error".into(),
+                    bytes: 0,
+                    total: 0,
+                    message: "SHA-256 mismatch; file deleted".into(),
+                    path: Some(path_s),
+                    checksum: "mismatch".into(),
+                });
+                return Err(Error::new("SHA-256 mismatch; file deleted"));
+            }
         }
+    } else if checksum_listed {
+        checksum_state = "unverified";
     }
     let final_path = if extract && is_archive_name(&safe) {
         on_progress(&DownloadProgress {
@@ -682,7 +832,8 @@ pub fn download_asset(
             bytes: 0,
             total: 0,
             message: "Extracting archive".into(),
-            path: Some(dest.to_string_lossy().into_owned()),
+            path: Some(path_s.clone()),
+            checksum: checksum_state.into(),
         });
         let unpack = dest_dir.join(format!("{safe}-unpacked"));
         if unpack.exists() {
@@ -692,18 +843,25 @@ pub fn download_asset(
             Ok(p) => p,
             Err(e) => {
                 let _ = fs::remove_dir_all(&unpack);
+                cleanup_part_files(dest_dir);
                 return Err(e);
             }
         }
     } else {
         dest
     };
+    let done_msg = match checksum_state {
+        "verified" => "Download complete (SHA-256 verified)",
+        "unverified" => "Download complete — checksum file present but could not be verified",
+        _ => "Download complete",
+    };
     on_progress(&DownloadProgress {
         status: "done".into(),
         bytes: 0,
         total: 0,
-        message: "Download complete".into(),
+        message: done_msg.into(),
         path: Some(final_path.to_string_lossy().into_owned()),
+        checksum: checksum_state.into(),
     });
     Ok(final_path)
 }
@@ -896,10 +1054,30 @@ mod tests {
 
     #[test]
     fn archive_listing_rejects_zip_slip() {
-        assert!(archive_paths_unsafe("../etc/passwd\n"));
-        assert!(archive_paths_unsafe("/etc/passwd\n"));
-        assert!(archive_paths_unsafe("ok/../../secret\n"));
-        assert!(!archive_paths_unsafe("tool/bin/foo\nREADME.md\n"));
+        assert!(archive_path_unsafe("../etc/passwd"));
+        assert!(archive_path_unsafe("/etc/passwd"));
+        assert!(archive_path_unsafe("ok/../../secret"));
+        assert!(archive_path_unsafe("C:\\Windows\\x"));
+        assert!(!archive_path_unsafe("tool/bin/foo"));
+        assert!(archive_listing_unsafe("../etc/passwd\n"));
+        assert!(archive_listing_unsafe("/etc/passwd\n"));
+        assert!(!archive_listing_unsafe("tool/bin/foo\nREADME.md\n"));
+    }
+
+    #[test]
+    fn archive_listing_rejects_symlinks_and_hardlinks() {
+        assert!(archive_listing_unsafe(
+            "lrwxrwxrwx user/group 0 2020-01-01 00:00 evil -> /etc/passwd\n"
+        ));
+        assert!(archive_listing_unsafe(
+            "hrw-r--r-- user/group 0 2020-01-01 00:00 hard\n"
+        ));
+        assert!(!archive_listing_unsafe(
+            "-rw-r--r-- user/group 12 2020-01-01 00:00 tool/bin/foo\n"
+        ));
+        assert!(!archive_listing_unsafe(
+            "drwxr-xr-x user/group 0 2020-01-01 00:00 tool/\n"
+        ));
     }
 
     #[test]

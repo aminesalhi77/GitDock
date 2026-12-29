@@ -239,20 +239,33 @@ pub fn runtime_from_shebang(path: &Path) -> Option<Runtime> {
     }
 }
 
-/// Count tools that share `github_owner/github_repo` and write `clone_count`.
+/// Count high-confidence git clones that share `github_owner/github_repo`.
+/// README/manifest mentions, forks with a different owner, and medium-confidence
+/// hits do not inflate the clone badge.
 pub fn mark_duplicates(tools: &mut [Tool]) {
     use std::collections::HashMap;
     let mut counts: HashMap<String, u32> = HashMap::new();
     for t in tools.iter() {
+        if t.kind != ToolKind::Repo {
+            continue;
+        }
+        if t.confidence_score + 0.001 < CONFIDENCE_HIGH_GIT {
+            continue;
+        }
         if let Some(key) = t.github_key() {
             *counts.entry(key).or_insert(0) += 1;
         }
     }
     for t in tools.iter_mut() {
-        t.clone_count = t
-            .github_key()
-            .and_then(|k| counts.get(&k).copied())
-            .unwrap_or(1);
+        t.clone_count = if t.kind == ToolKind::Repo
+            && t.confidence_score + 0.001 >= CONFIDENCE_HIGH_GIT
+        {
+            t.github_key()
+                .and_then(|k| counts.get(&k).copied())
+                .unwrap_or(1)
+        } else {
+            1
+        };
     }
 }
 
@@ -305,30 +318,53 @@ mod tests {
             id: "a".into(),
             name: "a".into(),
             path: "/tmp/a".into(),
+            kind: ToolKind::Repo,
             github_owner: Some("acme".into()),
             github_repo: Some("hello".into()),
+            confidence_score: CONFIDENCE_HIGH_GIT,
             ..Tool::default()
         };
         let b = Tool {
             id: "b".into(),
             name: "b".into(),
             path: "/opt/a".into(),
+            kind: ToolKind::Repo,
             github_owner: Some("acme".into()),
             github_repo: Some("hello".into()),
+            confidence_score: CONFIDENCE_HIGH_GIT,
             ..Tool::default()
         };
         let c = Tool {
             id: "c".into(),
             name: "c".into(),
             path: "/tmp/c".into(),
+            kind: ToolKind::Repo,
             github_owner: Some("acme".into()),
             github_repo: Some("other".into()),
+            confidence_score: CONFIDENCE_HIGH_GIT,
             ..Tool::default()
         };
-        let mut tools = vec![a, b, c];
+        let mentioned = Tool {
+            id: "d".into(),
+            name: "vendored mention".into(),
+            path: "/tmp/vendor-note".into(),
+            kind: ToolKind::Repo,
+            github_owner: Some("acme".into()),
+            github_repo: Some("hello".into()),
+            confidence_score: CONFIDENCE_MED_MANIFEST,
+            ..Tool::default()
+        };
+        let mut tools = vec![a, b, c, mentioned];
         mark_duplicates(&mut tools);
         assert_eq!(tools[0].clone_count, 2);
         assert_eq!(tools[1].clone_count, 2);
         assert_eq!(tools[2].clone_count, 1);
+        assert_eq!(tools[3].clone_count, 1);
+        let mut extra = tools[0].clone();
+        extra.id = "bin".into();
+        extra.kind = ToolKind::Binary;
+        let mut mixed = vec![tools[0].clone(), extra];
+        mark_duplicates(&mut mixed);
+        assert_eq!(mixed[1].clone_count, 1);
     }
 }

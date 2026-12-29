@@ -67,6 +67,6 @@ jobs:
           args: --bundles ${{ matrix.bundles }}
           tagName: ${{ github.ref_name }}
           releaseName: GitDock ${{ github.ref_name }}
-          releaseBody: Native installers for Linux, macOS, and Windows.
+          releaseBody: GitDock 0.1.0 native installers for Linux (deb, rpm, pacman, AppImage), macOS (app, dmg), and Windows (msi, nsis).
           releaseDraft: true
           prerelease: false
