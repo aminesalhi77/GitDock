@@ -123,6 +123,12 @@ pub fn desktop_body(tool: &Tool) -> String {
     } else {
         "false"
     };
+    let path_line = tool
+        .working_dir
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|p| format!("Path={p}\n"))
+        .unwrap_or_default();
     format!(
         "\
 [Desktop Entry]
@@ -132,7 +138,7 @@ Comment={comment}
 Exec={exec}
 Icon={icon}
 Terminal={terminal}
-Categories=Development;
+{path_line}Categories=Development;
 StartupNotify=false
 ",
         name = tool.name
@@ -212,6 +218,7 @@ mod tests {
             tags: vec![],
             last_seen: "2020-01-01T00:00:00Z".into(),
             source_scan_root: "/opt".into(),
+            ..Tool::default()
         }
     }
 
@@ -250,5 +257,14 @@ mod tests {
         let body = desktop_body(&t);
         validate_desktop(&body).unwrap();
         assert!(body.contains("100%%"), "{body}");
+    }
+
+    #[test]
+    fn desktop_includes_working_dir_path() {
+        let mut t = tool_with_cmd("/usr/bin/true");
+        t.working_dir = Some("/opt/Cool Tool".into());
+        let body = desktop_body(&t);
+        validate_desktop(&body).unwrap();
+        assert!(body.contains("Path=/opt/Cool Tool"), "{body}");
     }
 }

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::thread;
 
 use gitdock_core::config::AppConfig;
 use gitdock_core::service::AppState;
@@ -61,6 +60,41 @@ fn forget_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), Str
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn set_trusted(
+    state: tauri::State<Arc<AppState>>,
+    id: String,
+    trusted: bool,
+) -> Result<bool, String> {
+    state
+        .set_trusted(&id, trusted)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn open_editor(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
+    state
+        .open_editor_id(&id)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn check_updates(state: tauri::State<Arc<AppState>>) -> Result<usize, String> {
+    state.check_updates().map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn set_launch_opts(
+    state: tauri::State<Arc<AppState>>,
+    id: String,
+    working_dir: Option<String>,
+    env_vars: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<(), String> {
+    state
+        .set_launch_opts(&id, working_dir, env_vars.unwrap_or_default())
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn open_folder(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
     state
         .open_folder_id(&id)
@@ -116,10 +150,7 @@ fn b64(bytes: &[u8]) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = Arc::new(AppState::load());
-    {
-        let st = Arc::clone(&state);
-        thread::spawn(move || st.scan_blocking());
-    }
+    state.start_scan();
     tauri::Builder::default()
         .manage(state)
         .invoke_handler(tauri::generate_handler![
@@ -132,6 +163,10 @@ pub fn run() {
             pin_tool,
             set_favorite,
             forget_tool,
+            set_trusted,
+            open_editor,
+            check_updates,
+            set_launch_opts,
             open_folder,
             open_readme,
             open_github,

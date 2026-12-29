@@ -24,6 +24,11 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
         )));
     }
 
+    // Never blindly exec an empty command (repo with no binary, etc.).
+    if tool.launch_command.trim().is_empty() {
+        return open_readme_or_github(tool);
+    }
+
     match tool.kind {
         ToolKind::Appimage => {
             #[cfg(target_os = "linux")]
@@ -49,6 +54,19 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
     }
 }
 
+fn apply_cwd_and_env(cmd: &mut Command, tool: &Tool) {
+    if let Some(wd) = tool.working_dir.as_ref().filter(|s| !s.is_empty()) {
+        cmd.current_dir(wd);
+    } else if Path::new(&tool.path).is_dir() {
+        cmd.current_dir(&tool.path);
+    } else if let Some(parent) = Path::new(&tool.path).parent() {
+        cmd.current_dir(parent);
+    }
+    for (k, v) in &tool.env_vars {
+        cmd.env(k, v);
+    }
+}
+
 fn launch_direct(tool: &Tool) -> Result<LaunchOutcome> {
     let argv = split_exec(&tool.launch_command);
     if argv.is_empty() {
@@ -58,9 +76,7 @@ fn launch_direct(tool: &Tool) -> Result<LaunchOutcome> {
     if argv.len() > 1 {
         cmd.args(&argv[1..]);
     }
-    if let Some(parent) = Path::new(&tool.path).parent() {
-        cmd.current_dir(parent);
-    }
+    apply_cwd_and_env(&mut cmd, tool);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -94,6 +110,7 @@ fn launch_appimage(tool: &Tool) -> Result<LaunchOutcome> {
         .unwrap_or_else(|| PathBuf::from(&tool.path));
     ensure_executable(&path)?;
     let mut cmd = Command::new(&path);
+    apply_cwd_and_env(&mut cmd, tool);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -157,6 +174,7 @@ fn launch_in_terminal(tool: &Tool) -> Result<LaunchOutcome> {
     let mut cmd = Command::new(&program);
     cmd.args(&args);
     cmd.args(&argv);
+    apply_cwd_and_env(&mut cmd, tool);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -222,10 +240,76 @@ pub fn open_folder(tool: &Tool) -> Result<()> {
     open_path(dir)
 }
 
+/// Open the tool path in `$EDITOR`, then `code`, then the platform opener.
+pub fn open_in_editor(tool: &Tool) -> Result<()> {
+    let p = Path::new(&tool.path);
+    let target = if p.is_dir() {
+        p.to_path_buf()
+    } else {
+        p.parent().unwrap_or(p).to_path_buf()
+    };
+    if let Ok(ed) = std::env::var("EDITOR") {
+        let ed = ed.trim();
+        if !ed.is_empty() {
+            let mut parts = ed.split_whitespace();
+            if let Some(bin) = parts.next() {
+                let mut cmd = Command::new(bin);
+                cmd.args(parts);
+                cmd.arg(&target);
+                cmd.stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                if cmd.spawn().is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    for bin in ["code", "codium", "cursor", "nvim", "vim", "nano"] {
+        if !command_exists(bin) {
+            continue;
+        }
+        let mut cmd = Command::new(bin);
+        cmd.arg(&target);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    open_path(&target)
+}
+
+/// Read-only-ish remote check: `git fetch --dry-run` (does not run the tool).
+pub fn repo_has_remote_updates(dir: &Path) -> bool {
+    let git = dir.join(".git");
+    if !git.exists() {
+        return false;
+    }
+    if !command_exists("git") {
+        return false;
+    }
+    let path = dir.to_string_lossy().into_owned();
+    let out = Command::new("git")
+        .args(["-C", &path, "fetch", "--dry-run"])
+        .stdin(Stdio::null())
+        .output();
+    let Ok(out) = out else {
+        return false;
+    };
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    combined.contains(" -> ") || combined.contains("[new ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool::{LaunchMode, ToolKind};
+    use crate::tool::ToolKind;
 
     fn untrusted_tool() -> Tool {
         Tool {
@@ -233,19 +317,12 @@ mod tests {
             name: "x".into(),
             path: "/tmp/x".into(),
             kind: ToolKind::Binary,
-            github_owner: None,
-            github_repo: None,
-            remote_url: None,
-            description: None,
-            icon_path: None,
             launch_command: "/bin/true".into(),
-            launch_mode: LaunchMode::Gui,
             confidence_score: 0.2,
             trusted: false,
-            favorite: false,
-            tags: vec![],
             last_seen: "2020-01-01T00:00:00Z".into(),
             source_scan_root: "/tmp".into(),
+            ..Tool::default()
         }
     }
 
@@ -254,5 +331,17 @@ mod tests {
         let t = untrusted_tool();
         let err = launch(&t, false).unwrap_err();
         assert!(err.message().contains("confirmation required"));
+        assert!(err.message().contains("/bin/true"));
+    }
+
+    #[test]
+    fn empty_command_does_not_exec() {
+        let mut t = untrusted_tool();
+        t.trusted = true;
+        t.kind = ToolKind::Repo;
+        t.launch_command.clear();
+        t.path = "/tmp/gitdock-missing-repo-path".into();
+        let err = launch(&t, true);
+        assert!(err.is_err());
     }
 }

@@ -30,6 +30,32 @@ Hidden directories under `$HOME` are skipped so `.cache`, `.npm`, `.rustup` do n
 
 AppImages (Linux) get `chmod +x` then a direct spawn. Missing FUSE is reported. macOS GUI `.app` uses `open -a`. Windows CLI uses `wt` / `powershell` / `cmd`.
 
+## Theme and first scan (Phase 12)
+
+`AppConfig.theme` defaults to `system` (follows `prefers-color-scheme` until the user toggles). An explicit light/dark choice is stored in `config.json` and `localStorage` (`gitdock.theme`). Dark tokens use warm charcoal (`#14110e`), not `#000000`. Burnt-orange is reserved for primary actions (Rescan / Launch / Save).
+
+Tauri `run()` and `gitdock serve` call `AppState::start_scan()` after load. `begin_scan` marks status `scanning` on the caller thread so the UI never observes a stale idle while the worker starts. A cached `index.json` is shown immediately; a first-open empty grid still lists scan roots and offers Configure roots / Rescan. IPC and scan failures surface in the UI banner.
+
+## Provenance, runtime, duplicates (Phase 13)
+
+GitHub owner/repo comes from `remote.origin.url` (HTTPS and SSH) and from GitHub URLs in README and manifests. Runtime is inferred read-only from sibling manifests and shebangs (`rust`, `python`, `node`, `go`, `shell`, `appimage`, `desktop-entry`, `binary`). Tools that share the same `owner/repo` get `clone_count` for the UI badge. Scanning still never executes candidates.
+
+## Launch overrides (Phase 14)
+
+`working_dir` and `env_vars` live on the tool record and in index overrides. An empty launch command opens README or the folder — never a blind exec. Untrusted first launch stays behind the in-app modal. Linux `.desktop` writes `Path=` when a working dir is set; macOS wrapper scripts `cd`; Windows shortcuts set `WorkingDirectory`.
+
+## Power-user UX (Phase 15)
+
+Command palette is frontend-only over `list_tools`. Check updates is opt-in and runs `git fetch --dry-run` only; the scanner stays offline.
+
+## Visual language (Phase 16)
+
+Light `#F5F4F0` / dark `#14110e`, 1px borders, Lucide-style inline SVG, orange only on primary actions. Toasts are non-blocking.
+
+## License (Phase 17)
+
+Dual-licensed MIT OR Apache-2.0.
+
 ## Identity
 
-Authors are “GitDock Contributors”. No Arena AI attribution anywhere.
+Authors are “GitDock Contributors”.

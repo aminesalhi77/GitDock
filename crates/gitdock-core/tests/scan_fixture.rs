@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use gitdock_core::scan::{scan, ScanOptions, is_excluded_path};
-use gitdock_core::tool::{ToolKind, CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_HIGH_DESKTOP, CONFIDENCE_HIGH_GIT, CONFIDENCE_LOW};
+use gitdock_core::tool::{Runtime, ToolKind, CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_HIGH_DESKTOP, CONFIDENCE_HIGH_GIT, CONFIDENCE_LOW};
 
 fn write(path: &Path, body: &str) {
     if let Some(parent) = path.parent() {
@@ -58,6 +58,23 @@ fn build_tree(home: &Path) {
         "# hello\n\nA demo tool from GitHub.\n",
     );
     write(&home.join("Projects/hello/src/main.rs"), "fn main() {}\n");
+    write(
+        &home.join("Projects/hello/Cargo.toml"),
+        "[package]\nname = \"hello\"\nrepository = \"https://github.com/acme/hello.git\"\n",
+    );
+    // Duplicate clone of the same GitHub repo under a different path.
+    write(
+        &home.join("src/hello-clone/.git/config"),
+        r#"[core]
+	repositoryformatversion = 0
+[remote "origin"]
+	url = git@github.com:acme/hello.git
+"#,
+    );
+    write(
+        &home.join("src/hello-clone/README.md"),
+        "# hello clone\n",
+    );
     // Must not be traversed
     write(
         &home.join("Projects/hello/node_modules/leftpad/index.js"),
@@ -106,6 +123,7 @@ fn fixture_detects_expected_tiers_and_skips_excludes() {
             home.join("Downloads"),
             home.join("bin"),
             home.join("apps"),
+            home.join("src"),
         ],
         include_unknown_executables: false,
         ..ScanOptions::default()
@@ -118,6 +136,12 @@ fn fixture_detects_expected_tiers_and_skips_excludes() {
     assert_eq!(hello.kind, ToolKind::Repo);
     assert!((hello.confidence_score - CONFIDENCE_HIGH_GIT).abs() < 0.001);
     assert_eq!(hello.github_owner.as_deref(), Some("acme"));
+    assert_eq!(hello.runtime, Runtime::Rust);
+    assert!(
+        hello.clone_count >= 2,
+        "duplicate clone of acme/hello should be flagged, clone_count={}",
+        hello.clone_count
+    );
 
     let app = tools
         .iter()

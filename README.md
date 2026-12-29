@@ -2,7 +2,9 @@
 
 **Your local GitHub tools, docked and launchable.**
 
-A cross-platform desktop application that scans the home directory, detects tools that came from GitHub, indexes them as launchable entries, shows them in a searchable icon grid, and pins them as desktop / Start Menu / Applications entries.
+A cross-platform desktop application that scans the home directory, detects tools that came from GitHub, indexes them as launchable entries, shows them in a searchable icon grid (or compact list), and pins them as desktop / Start Menu / Applications entries.
+
+**Architecture:** `crates/gitdock-core` (scan, index, launch, pin) → Tauri v2 IPC in `src-tauri/` → HTML/CSS/JS UI in `src/`. Optional `gitdock serve` is a localhost HTTP fallback of the same UI, not the desktop app.
 
 ## Desktop app (Tauri v2)
 
@@ -72,9 +74,11 @@ Mandatory excludes include `.git/**` (config is read, objects are not walked), `
 
 ## Safety
 
-- Scanning is read-only.
+- Scanning is read-only. GitDock never executes candidate binaries, scripts, or README-suggested install commands during a scan.
 - GitHub metadata is off by default. When enabled, GitDock requests `https://api.github.com/repos/owner/repo` only. Local paths and file contents are never sent.
+- “Check updates” is optional and separate from scanning. It runs `git fetch --dry-run` on detected git repos only.
 - No telemetry.
+- Untrusted tools require an in-app confirmation that shows the exact command. Trust is stored per tool id.
 - GitDock never runs `npm install`, `cargo build`, `pip install`, or README-suggested commands.
 
 ## Launch behavior
@@ -114,6 +118,14 @@ gitdock pin <id>
 gitdock serve [--bind 127.0.0.1:4781]
 ```
 
+## Features
+
+- Provenance from `remote.origin.url` (HTTPS and SSH) and GitHub URLs in README / `package.json` / `Cargo.toml` / `pyproject.toml` / `go.mod`
+- Runtime pills (Rust, Python, Node, Go, Shell, AppImage, …) and duplicate-clone badges
+- Command palette (`Ctrl+K` / `Cmd+K`), `/` to search, grid or compact list
+- Per-tool working directory, Open in editor (`$EDITOR` then `code`), desktop pin with safe quoting
+- Light (`#F5F4F0`) and dark (`#14110e`) themes with persisted toggle
+
 ## License
 
-Apache License 2.0. See `LICENSE`.
+MIT OR Apache-2.0. See `LICENSE-MIT` and `LICENSE`.

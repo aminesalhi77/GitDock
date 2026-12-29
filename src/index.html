@@ -9,6 +9,20 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%23C45C26'/%3E%3Cpath fill='none' stroke='%23F5F4F0' stroke-width='2.2' d='M8 20h16M10 20V12a6 6 0 0 1 12 0v8'/%3E%3Ccircle cx='16' cy='11' r='2' fill='%23F5F4F0'/%3E%3C/svg%3E"
     />
+    <script>
+      (function () {
+        var t = null;
+        try {
+          t = localStorage.getItem("gitdock.theme");
+        } catch (e) {}
+        var dark =
+          t === "dark" ||
+          ((t === null || t === "system") &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (t === "light") dark = false;
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      })();
+    </script>
   </head>
   <body>
     <div id="app">
@@ -32,32 +46,43 @@
         <nav class="nav" id="nav">
           <button data-filter="all" class="active">
             <span class="ico" data-icon="grid"></span>All
+            <span class="nav-count" data-count="all">0</span>
           </button>
           <button data-filter="favorites">
             <span class="ico" data-icon="star"></span>Favorites
+            <span class="nav-count" data-count="favorites">0</span>
           </button>
           <button data-filter="cli">
             <span class="ico" data-icon="terminal"></span>CLI
+            <span class="nav-count" data-count="cli">0</span>
           </button>
           <button data-filter="gui">
             <span class="ico" data-icon="window"></span>GUI
+            <span class="nav-count" data-count="gui">0</span>
           </button>
           <button data-filter="appimages">
             <span class="ico" data-icon="box"></span>AppImages
+            <span class="nav-count" data-count="appimages">0</span>
           </button>
           <button data-filter="repos">
             <span class="ico" data-icon="git"></span>Repos
+            <span class="nav-count" data-count="repos">0</span>
           </button>
           <button data-filter="needs-update">
             <span class="ico" data-icon="refresh"></span>Needs Update
+            <span class="nav-count" data-count="needs-update">0</span>
           </button>
           <button data-filter="untrusted">
             <span class="ico" data-icon="shield"></span>Untrusted
+            <span class="nav-count" data-count="untrusted">0</span>
           </button>
         </nav>
         <div class="sidebar-foot">
           <button type="button" id="themeBtn" class="ghost" title="Toggle theme">
-            <span class="ico" data-icon="sun"></span>Theme
+            <span class="ico" data-icon="moon"></span>Theme
+          </button>
+          <button type="button" id="updatesBtn" class="ghost" title="Check git remotes for updates">
+            <span class="ico" data-icon="refresh"></span>Check updates
           </button>
           <button type="button" id="settingsBtn" class="ghost" title="Settings">
             <span class="ico" data-icon="settings"></span>Settings
@@ -81,10 +106,22 @@
             <span class="dot idle"></span>
             <span id="statusText">Ready</span>
           </div>
+          <div class="view-toggle" role="group" aria-label="View">
+            <button type="button" id="viewGrid" class="icon-btn active" title="Grid view">
+              <span class="ico" data-icon="grid"></span>
+            </button>
+            <button type="button" id="viewList" class="icon-btn" title="List view">
+              <span class="ico" data-icon="list"></span>
+            </button>
+          </div>
           <button type="button" id="rescan" class="primary">
             <span class="ico" data-icon="refresh"></span>Rescan
           </button>
         </header>
+        <div id="errorBanner" class="banner hidden" role="alert">
+          <span id="errorText"></span>
+          <button type="button" class="ghost" id="errorDismiss">Dismiss</button>
+        </div>
         <div class="workspace">
           <div class="grid-wrap">
             <div id="grid" class="grid"></div>
@@ -100,11 +137,15 @@
               </svg>
               <h2 id="emptyTitle">No tools yet</h2>
               <p id="emptyBody">
-                GitDock looks through your home directory for GitHub clones, AppImages,
-                scripts, and desktop entries. Click Rescan after dropping a repo into
-                Projects, src, or Downloads.
+                GitDock looks through these folders for GitHub clones, AppImages, scripts,
+                and desktop entries.
               </p>
-              <button type="button" class="primary" id="emptyRescan">Rescan</button>
+              <p id="emptyRootsLabel" class="hint hidden">Scanned folders</p>
+              <ul id="emptyRoots" class="empty-roots hidden"></ul>
+              <div class="empty-actions">
+                <button type="button" class="ghost" id="emptyConfigure">Configure roots</button>
+                <button type="button" class="primary" id="emptyRescan">Rescan</button>
+              </div>
             </div>
           </div>
           <aside id="detail" class="detail hidden">
@@ -117,6 +158,17 @@
       </section>
     </div>
     <div id="menu" class="menu hidden" role="menu"></div>
+    <div id="palette" class="palette hidden" role="dialog" aria-label="Command palette">
+      <div class="palette-card">
+        <label class="search palette-search">
+          <span class="ico" data-icon="search"></span>
+          <input id="paletteInput" type="search" placeholder="Launch a tool…" autocomplete="off" />
+          <kbd>esc</kbd>
+        </label>
+        <div id="paletteList" class="palette-list"></div>
+      </div>
+    </div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
     <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
       <div class="modal-card">
         <h3>Launch untrusted tool?</h3>
@@ -131,6 +183,10 @@
     <div id="settings" class="modal hidden" role="dialog" aria-modal="true">
       <div class="modal-card">
         <h3>Settings</h3>
+        <label class="field">
+          Scan roots (one path per line)
+          <textarea id="optRoots" rows="5" spellcheck="false"></textarea>
+        </label>
         <label class="check">
           <input type="checkbox" id="optUnknown" />
           Include unknown executables in Downloads
@@ -141,7 +197,7 @@
         </label>
         <p class="hint">
           Scanning is read-only. GitDock never executes candidates during a scan and never
-          uploads telemetry.
+          uploads telemetry. Leave roots blank to use the default home folders.
         </p>
         <div class="modal-actions">
           <button type="button" class="ghost" id="settingsClose">Close</button>

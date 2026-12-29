@@ -9,15 +9,17 @@ cargo clippy --all-targets -- -D warnings
 
 Covered automatically:
 
-- GitHub URL parsing (https, ssh, git@)
+- GitHub URL parsing (https, ssh, git@, git+ssh, git+https) and manifest `repository` fields
 - `.git/config` origin extraction
+- Runtime detection (Cargo.toml → Rust, Python shebang)
+- Duplicate clone grouping by `github_owner/github_repo`
 - Exclude paths (`node_modules`, `.git/objects`, Trash, `Library/Caches`, `AppData/Local/Temp`)
 - Hidden-dir skip except `~/.local/bin`
 - Confidence tiers on a fake home tree (repo, AppImage, script, `.desktop`, unknown Downloads binary)
-- `.desktop` Exec quoting, `%` escaping, Freedesktop validation
+- `.desktop` Exec quoting, `%` escaping, Freedesktop validation, `Path=` working dir
 - macOS `Info.plist` / `open -a` launcher script
 - Windows PowerShell `.lnk` command and `.bat` fallback
-- Untrusted launch refused without `--confirm`
+- Untrusted launch refused without `--confirm`; empty launch command does not exec
 - Index upsert preserves favorites; forget suppresses rescan
 
 ## Tauri desktop
@@ -46,6 +48,20 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Untrusted first launch shows the exact command and requires confirmation
 - [ ] Create desktop icon writes a valid `.desktop` / `.app` / `.lnk` and launches
 - [ ] Favorite, Forget, Open folder, Open README, Open GitHub from the context menu
-- [ ] Light / dark theme toggle
+- [ ] Light / dark theme toggle persists across restart (config + localStorage); first run follows OS `prefers-color-scheme`
+- [ ] First open shows cached tools or starts a scan — not a blank “Ready” grid
 - [ ] Rescan updates the grid and status chip
-- [ ] Empty states for All / Favorites / Untrusted are readable, not blank
+- [ ] Empty All lists scanned folders plus Configure roots / Rescan
+- [ ] Empty states for Favorites / Untrusted are readable, not blank
+- [ ] IPC or scan errors appear in the banner, not only the console
+- [ ] Runtime pills and `N clones` badges show on cards that share a GitHub repo
+- [ ] Untrusted confirmation modal shows the exact command; confirming persists trust
+- [ ] Open folder / README / GitHub / editor from the context menu
+- [ ] Toggle trust and Forget from the context menu
+- [ ] `Ctrl+K` / `Cmd+K` palette: type, ArrowUp/Down, Enter launches, Esc closes
+- [ ] `/` focuses search; Esc clears selection and closes modals
+- [ ] Grid / compact list toggle survives reload (`localStorage`)
+- [ ] Check updates marks git repos for Needs Update without running a full scan
+- [ ] Working directory in the detail panel is saved and used on launch
+- [ ] Light and dark themes cover palette, toasts, context menu, empty state, and detail
+- [ ] Toast appears for scan complete, favorites, and desktop icon

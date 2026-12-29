@@ -8,9 +8,9 @@ use crate::hash::stable_id;
 use crate::paths::default_scan_roots;
 use crate::time::now_iso8601;
 use crate::tool::{
-    LaunchMode, Tool, ToolKind, CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_HIGH_DESKTOP,
-    CONFIDENCE_HIGH_GIT, CONFIDENCE_HIGH_RELEASE, CONFIDENCE_LOW, CONFIDENCE_MED_BUILD,
-    CONFIDENCE_MED_MANIFEST, CONFIDENCE_MED_SCRIPT,
+    detect_runtime, mark_duplicates, LaunchMode, Tool, ToolKind, CONFIDENCE_HIGH_APPIMAGE,
+    CONFIDENCE_HIGH_DESKTOP, CONFIDENCE_HIGH_GIT, CONFIDENCE_HIGH_RELEASE, CONFIDENCE_LOW,
+    CONFIDENCE_MED_BUILD, CONFIDENCE_MED_MANIFEST, CONFIDENCE_MED_SCRIPT,
 };
 
 pub const MAX_METADATA_BYTES: u64 = 50 * 1024 * 1024;
@@ -146,6 +146,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags,
             last_seen: last_seen.clone(),
             source_scan_root: root,
+            ..Default::default()
         };
         claimed_files.insert(path);
         tools.push(tool);
@@ -186,6 +187,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags,
             last_seen: last_seen.clone(),
             source_scan_root: root,
+            ..Default::default()
         });
         claimed_files.insert(path);
     }
@@ -255,6 +257,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags,
             last_seen: last_seen.clone(),
             source_scan_root: owning_root(&dir, &opts.roots),
+            ..Default::default()
         });
     }
 
@@ -322,6 +325,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags: vec!["repo".into(), "github".into(), "release".into()],
             last_seen: last_seen.clone(),
             source_scan_root: owning_root(&dir, &opts.roots),
+            ..Default::default()
         });
     }
 
@@ -376,6 +380,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags: vec!["repo".into(), "github".into()],
             last_seen: last_seen.clone(),
             source_scan_root: owning_root(&dir, &opts.roots),
+            ..Default::default()
         });
     }
 
@@ -417,6 +422,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags: vec!["script".into(), "cli".into()],
             last_seen: last_seen.clone(),
             source_scan_root: owning_root(&path, &opts.roots),
+            ..Default::default()
         });
         claimed_files.insert(path);
     }
@@ -468,10 +474,19 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 tags: vec!["untrusted".into(), "unknown".into()],
                 last_seen: last_seen.clone(),
                 source_scan_root: owning_root(&path, &opts.roots),
+                ..Default::default()
             });
         }
     }
 
+    for tool in &mut tools {
+        tool.runtime = detect_runtime(tool.kind, Path::new(&tool.path));
+        let rt = tool.runtime.as_str();
+        if !tool.tags.iter().any(|t| t == rt) {
+            tool.tags.push(rt.into());
+        }
+    }
+    mark_duplicates(&mut tools);
     tools.sort_by(|a, b| {
         b.confidence_score
             .partial_cmp(&a.confidence_score)
@@ -831,6 +846,7 @@ fn tool_from_desktop(path: &Path, roots: &[PathBuf], last_seen: &str) -> Option<
         tags: vec!["desktop-entry".into()],
         last_seen: last_seen.to_string(),
         source_scan_root: owning_root(path, roots),
+        ..Default::default()
     })
 }
 
