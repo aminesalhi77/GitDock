@@ -88,7 +88,7 @@ Mandatory excludes include `.git/**` (config is read, objects are not walked), `
 - GUI binaries and `.desktop` entries run directly.
 - CLI tools open `$TERMINAL`, then a platform fallback: Linux `x-terminal-emulator` / `gnome-terminal` / `konsole` / `alacritty` / `kitty` / `xterm`; macOS Terminal.app; Windows `wt` / PowerShell / `cmd`.
 - AppImages are marked executable and run; a missing FUSE layer is reported clearly.
-- A repo with no binary opens the README or the GitHub page.
+- A repo with no runnable command Inspects (opens the README or GitHub page) and shows an explicit caveat — missing Godot, docs-only, or a Cargo workspace without `default-run`. README files and random helper `.py` scripts are never treated as Launch.
 - macOS `.app` is opened with `open -a`.
 
 ## Pin to desktop

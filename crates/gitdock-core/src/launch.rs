@@ -24,11 +24,22 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
         )));
     }
 
-    // Never blindly exec an empty command, and never open README/markdown as Launch.
+    // Never blindly exec an empty command. Inspect README / GitHub instead.
     if tool.launch_command.trim().is_empty() {
-        return Err(Error::new(
-            "no runnable command for this repo (no binary, Godot project, Cargo, npm, or Go entry)",
-        ));
+        match open_readme_or_github(tool) {
+            Ok(outcome) => return Ok(outcome),
+            Err(_) => {
+                let msg = tool
+                    .caveat
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|c| format!("{c}. Open the README or install the required runtime."))
+                    .unwrap_or_else(|| {
+                        "nothing to launch — inspect the README or GitHub page".into()
+                    });
+                return Err(Error::new(msg));
+            }
+        }
     }
     if is_docs_launch(&tool.launch_command) {
         return Err(Error::new(
@@ -427,8 +438,10 @@ mod tests {
         t.kind = ToolKind::Repo;
         t.launch_command.clear();
         t.path = "/tmp/gitdock-missing-repo-path".into();
-        let err = launch(&t, true);
-        assert!(err.is_err());
+        t.caveat = Some("Godot 4 project — install Godot to run".into());
+        let err = launch(&t, true).unwrap_err();
+        assert!(err.message().contains("install Godot"));
+        assert!(!err.message().contains("no binary, Godot project, Cargo"));
     }
 
     #[test]

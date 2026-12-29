@@ -31,6 +31,7 @@ const RUNTIME_LABEL = {
   python: "Python",
   node: "Node",
   go: "Go",
+  godot: "Godot",
   shell: "Shell",
   appimage: "AppImage",
   "desktop-entry": "Desktop",
@@ -287,7 +288,10 @@ function toast(msg) {
   el.className = "toast";
   el.textContent = msg;
   host.appendChild(el);
-  setTimeout(() => el.remove(), 2800);
+  setTimeout(() => {
+    el.classList.add("out");
+    setTimeout(() => el.remove(), 180);
+  }, 2800);
 }
 
 function hue(id) {
@@ -308,13 +312,17 @@ function cleanDesc(s, max) {
   x = x.replace(/<<<<<<<[^\n]*\n?/g, "").replace(/^=======\s*$/gm, "").replace(/>>>>>>>[^\n]*\n?/g, "");
   x = x.replace(/<[^>]+>/g, " ");
   x = x.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
-  x = x.replace(/\[[^\]]*\]\([^)]*\)/g, "");
+  x = x.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
   x = x.replace(/\[![^\]]*/g, "");
   x = x.replace(/https?:\/\/\S+/g, "");
-  x = x.replace(/[#*_>`|]+/g, " ");
+  x = x.replace(/[#*_>`]+/g, " ");
   x = x.replace(/\s+/g, " ").trim();
-  const cap = max || 140;
-  if (x.length > cap) x = `${x.slice(0, cap - 1)}…`;
+  const cap = max || 180;
+  if (x.length > cap) {
+    const slice = x.slice(0, cap - 1);
+    const sp = slice.lastIndexOf(" ");
+    x = `${(sp > cap / 3 ? slice.slice(0, sp) : slice).trim()}…`;
+  }
   return x;
 }
 
@@ -471,26 +479,6 @@ function applyFallbackIcon(icon, tool) {
   icon.append(mark.firstChild, mono);
 }
 
-function repoLogoUrls(owner, repo) {
-  if (!owner || !repo) return [];
-  const base = `https://raw.githubusercontent.com/${owner}/${repo}/HEAD`;
-  return [
-    `${base}/logo.png`,
-    `${base}/logo.svg`,
-    `${base}/icon.png`,
-    `${base}/icon.svg`,
-    `${base}/assets/logo.png`,
-    `${base}/static/${repo}-logo.png`,
-    `${base}/static/logo.png`,
-    `${base}/${repo}-logo.png`,
-    `${base}/images/logo.png`,
-  ];
-}
-
-function iconCandidates(tool) {
-  return repoLogoUrls(tool.github_owner, tool.github_repo);
-}
-
 function makeIcon(tool, size) {
   const icon = document.createElement("div");
   icon.className = "card-icon";
@@ -498,39 +486,37 @@ function makeIcon(tool, size) {
     icon.style.width = size;
     icon.style.height = size;
   }
-  const list = iconCandidates(tool);
-  const img = document.createElement("img");
+  applyFallbackIcon(icon, tool);
+  if (!(tool.icon_path && tool.id)) return icon;
+  icon.classList.add("is-icon-loading");
+  const img = new Image();
   img.alt = "";
-  let i = 0;
-  const show = (url) => {
+  let done = false;
+  const finish = (ok) => {
+    if (done) return;
+    done = true;
+    icon.classList.remove("is-icon-loading");
+    if (!ok) return;
     icon.classList.remove("fallback");
-    if (!icon.contains(img)) {
-      icon.innerHTML = "";
-      icon.appendChild(img);
-    }
-    img.src = url;
+    icon.innerHTML = "";
+    img.style.opacity = "0";
+    icon.appendChild(img);
+    requestAnimationFrame(() => { img.style.opacity = "1"; });
   };
-  img.addEventListener("error", () => {
-    i += 1;
-    if (i < list.length) img.src = list[i];
-    else applyFallbackIcon(icon, tool);
+  const timer = setTimeout(() => finish(false), 4000);
+  img.addEventListener("load", () => { clearTimeout(timer); finish(true); });
+  img.addEventListener("error", () => { clearTimeout(timer); finish(false); });
+  invokeCmd("tool_icon", { id: tool.id }).then((u) => {
+    if (!u) {
+      clearTimeout(timer);
+      finish(false);
+      return;
+    }
+    img.src = u;
+  }).catch(() => {
+    clearTimeout(timer);
+    finish(false);
   });
-  const startRemote = () => {
-    if (!list.length) applyFallbackIcon(icon, tool);
-    else {
-      i = 0;
-      show(list[0]);
-    }
-  };
-  if (tool.icon_path && tool.id) {
-    applyFallbackIcon(icon, tool);
-    invokeCmd("tool_icon", { id: tool.id }).then((u) => {
-      if (u) show(u);
-      else startRemote();
-    }).catch(startRemote);
-    return icon;
-  }
-  startRemote();
   return icon;
 }
 
@@ -550,6 +536,12 @@ function metaBits(tool) {
     c.className = "badge clone";
     c.textContent = `${tool.clone_count} clones`;
     meta.appendChild(c);
+  }
+  if ((tool.tags || []).includes("docs-only") || tool.intent === "docs-only") {
+    const d = document.createElement("span");
+    d.className = "badge";
+    d.textContent = "docs-only";
+    meta.appendChild(d);
   }
   if (!tool.trusted) {
     const u = document.createElement("span");
@@ -585,11 +577,13 @@ function renderGrid() {
   }
   grid.classList.remove("hidden");
   empty.classList.add("hidden");
-  state.tools.forEach((tool) => {
+  state.tools.forEach((tool, i) => {
+    const canRun = !!(tool.launch_command && String(tool.launch_command).trim());
     if (state.view === "list") {
       const el = document.createElement("article");
       el.className = "row" + (state.selected && state.selected.id === tool.id ? " selected" : "");
       el.tabIndex = 0;
+      el.style.setProperty("--stagger", String(i));
       const body = document.createElement("div");
       body.className = "row-body";
       const name = document.createElement("div");
@@ -602,7 +596,7 @@ function renderGrid() {
       const go = document.createElement("button");
       go.type = "button";
       go.className = "primary row-launch";
-      go.textContent = "Launch";
+      go.textContent = canRun ? "Launch" : "Inspect";
       go.addEventListener("click", (ev) => { ev.stopPropagation(); tryLaunch(tool); });
       el.append(makeIcon(tool, "36px"), body, go);
       bindCard(el, tool);
@@ -612,6 +606,7 @@ function renderGrid() {
     const el = document.createElement("article");
     el.className = "card" + (state.selected && state.selected.id === tool.id ? " selected" : "");
     el.tabIndex = 0;
+    el.style.setProperty("--stagger", String(i));
     const name = document.createElement("div");
     name.className = "card-name";
     name.textContent = tool.name;
@@ -620,10 +615,16 @@ function renderGrid() {
     sub.textContent = tool.github_owner && tool.github_repo
       ? `${tool.github_owner}/${tool.github_repo}`
       : (tool.path || "");
-    const desc = document.createElement("div");
-    desc.className = "card-desc";
-    desc.textContent = cleanDesc(tool.description) || "";
-    el.append(makeIcon(tool), name, sub, desc, metaBits(tool));
+    const bits = [makeIcon(tool), name, sub];
+    const blurb = cleanDesc(tool.description);
+    if (blurb) {
+      const desc = document.createElement("div");
+      desc.className = "card-desc";
+      desc.textContent = blurb;
+      bits.push(desc);
+    }
+    bits.push(metaBits(tool));
+    el.append(...bits);
     bindCard(el, tool);
     grid.appendChild(el);
   });
@@ -700,10 +701,14 @@ function renderDetail() {
     ? `${escapeHtml(tool.github_owner)}/${escapeHtml(tool.github_repo)}`
     : "—";
   const clones = tool.clone_count && tool.clone_count > 1 ? `${tool.clone_count} clones` : "unique";
+  const canRun = !!(tool.launch_command && String(tool.launch_command).trim());
+  const blurb = cleanDesc(tool.description, 360);
+  const caveat = tool.caveat ? String(tool.caveat) : "";
+  const docs = (tool.tags || []).includes("docs-only") || tool.intent === "docs-only";
   body.innerHTML = `
     <div class="detail-bar">
       <button type="button" class="ghost" id="dBack">Return</button>
-      <button type="button" class="primary" id="dLaunch"><span class="ico" data-icon="play"></span>Launch</button>
+      <button type="button" class="primary" id="dLaunch"><span class="ico" data-icon="play"></span>${canRun ? "Launch" : "Inspect"}</button>
     </div>
     <div id="dIcon"></div>
     <h2>${escapeHtml(tool.name)}</h2>
@@ -712,10 +717,12 @@ function renderDetail() {
       <span class="badge">${escapeHtml(tool.kind)}</span>
       <span class="badge runtime">${escapeHtml(runtimeLabel(tool))}</span>
       <span class="badge">${escapeHtml(tool.launch_mode)}</span>
+      ${docs ? `<span class="badge">docs-only</span>` : ""}
       ${tool.clone_count > 1 ? `<span class="badge clone">${escapeHtml(String(tool.clone_count))} clones</span>` : ""}
       ${tool.trusted ? "" : `<span class="badge warn">untrusted</span>`}
     </div>
-    <p class="detail-lead">${escapeHtml(cleanDesc(tool.description, 360) || "No description")}</p>
+    ${blurb ? `<p class="detail-lead">${escapeHtml(blurb)}</p>` : ""}
+    ${caveat ? `<p class="hint detail-caveat">${escapeHtml(caveat)}</p>` : ""}
     <dl class="kv">
       <dt>GitHub</dt><dd>${gh}</dd>
       <dt>Clones</dt><dd>${escapeHtml(clones)}</dd>
@@ -801,7 +808,9 @@ async function act(cmd, tool, ok) {
 async function tryLaunch(tool) {
   try {
     await invokeCmd("launch_tool", { id: tool.id, confirm: false });
-    toast(`Launched ${tool.name}`);
+    const canRun = !!(tool.launch_command && String(tool.launch_command).trim());
+    if (canRun) toast(`Launched ${tool.name}`);
+    else toast(tool.caveat || `Opened ${tool.name}`);
   } catch (err) {
     if (err.status === 403) {
       state.pendingLaunch = tool;
@@ -1077,7 +1086,7 @@ function renderDiscoverResults(rows) {
   if (!rows || !rows.length) {
     const p = document.createElement("p");
     p.className = "hint discover-empty";
-    p.textContent = "Search GitHub for public repositories. Results show repo logos and stars — not your local dock.";
+    p.textContent = "Search GitHub for public repositories. Results show name and stars — not your local dock.";
     host.appendChild(p);
     return;
   }
@@ -1093,9 +1102,10 @@ function renderDiscoverResults(rows) {
     const sub = document.createElement("div");
     sub.className = "card-sub";
     sub.textContent = `${repo.owner}/${repo.repo} · ★ ${Number(repo.stars || 0).toLocaleString()}`;
+    const blurb = cleanDesc(repo.description);
     const desc = document.createElement("div");
     desc.className = "card-desc";
-    desc.textContent = cleanDesc(repo.description) || "No description";
+    if (blurb) desc.textContent = blurb;
     const meta = document.createElement("div");
     meta.className = "card-meta";
     const star = document.createElement("span");
@@ -1108,11 +1118,14 @@ function renderDiscoverResults(rows) {
       lic.textContent = repo.license;
       meta.appendChild(lic);
     }
-    card.append(
+    const parts = [
       makeIcon({ name: repo.repo, github_owner: repo.owner, github_repo: repo.repo }),
       name,
       sub,
-      desc,
+    ];
+    if (blurb) parts.push(desc);
+    card.append(
+      ...parts,
       meta
     );
     card.addEventListener("click", () => selectDiscover(repo));

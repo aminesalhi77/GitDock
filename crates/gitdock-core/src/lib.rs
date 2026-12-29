@@ -5,9 +5,11 @@ pub mod error;
 pub mod git;
 pub mod github;
 pub mod hash;
+pub mod host;
 pub mod index;
 pub mod launch;
 pub mod paths;
+pub mod plan;
 pub mod platform;
 pub mod scan;
 pub mod service;
@@ -17,7 +19,11 @@ pub mod watch;
 
 pub use config::AppConfig;
 pub use error::{Error, Result};
+pub use host::HostProfile;
 pub use index::ToolIndex;
+pub use plan::{LaunchPlan, RepoFacts};
 pub use scan::{scan, ScanOptions};
 pub use service::{AppState, ScanStatus};
-pub use tool::{detect_runtime, mark_duplicates, LaunchMode, Runtime, Tool, ToolKind};
+pub use tool::{
+    detect_runtime, mark_duplicates, LaunchMode, RunIntent, Runtime, Tool, ToolKind,
+};

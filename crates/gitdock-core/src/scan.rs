@@ -5,12 +5,15 @@ use std::path::{Path, PathBuf};
 
 use crate::git::{find_github_in_text, parse_github_remote, read_origin_from_git_dir};
 use crate::hash::stable_id;
+use crate::host::HostProfile;
 use crate::paths::default_scan_roots;
+use crate::plan::{self, RepoFacts};
 use crate::time::now_iso8601;
 use crate::tool::{
-    detect_runtime, mark_duplicates, LaunchMode, Tool, ToolKind, CONFIDENCE_HIGH_APPIMAGE,
-    CONFIDENCE_HIGH_DESKTOP, CONFIDENCE_HIGH_GIT, CONFIDENCE_HIGH_RELEASE, CONFIDENCE_LOW,
-    CONFIDENCE_MED_BUILD, CONFIDENCE_MED_MANIFEST, CONFIDENCE_MED_SCRIPT,
+    detect_runtime, mark_duplicates, LaunchMode, RunIntent, Runtime, Tool, ToolKind,
+    CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_HIGH_DESKTOP, CONFIDENCE_HIGH_GIT,
+    CONFIDENCE_HIGH_RELEASE, CONFIDENCE_LOW, CONFIDENCE_MED_BUILD, CONFIDENCE_MED_MANIFEST,
+    CONFIDENCE_MED_SCRIPT,
 };
 
 pub const MAX_METADATA_BYTES: u64 = 50 * 1024 * 1024;
@@ -118,6 +121,7 @@ fn dir_has_project_signal(path: &Path) -> bool {
         || path.join("package.json").is_file()
         || path.join("go.mod").is_file()
         || path.join("pyproject.toml").is_file()
+        || path.join("project.godot").is_file()
         || path.join(".github").is_dir()
         || path.join("README.md").is_file()
         || path.join("readme.md").is_file()
@@ -193,6 +197,8 @@ pub struct ScanOptions {
     pub allowed_hidden: Vec<PathBuf>,
     /// Override `$HOME` for selective first-level walking (tests and unusual layouts).
     pub home: Option<PathBuf>,
+    /// Injected host tools. `None` means probe `PATH` once per scan (read-only).
+    pub host: Option<HostProfile>,
 }
 
 impl Default for ScanOptions {
@@ -209,6 +215,7 @@ impl Default for ScanOptions {
             max_entries: MAX_ENTRIES,
             allowed_hidden: Vec::new(),
             home: None,
+            host: None,
         }
     }
 }
@@ -235,6 +242,14 @@ struct DirInfo {
     desktops: Vec<PathBuf>,
     app_bundles: Vec<PathBuf>,
     has_readme: bool,
+    godot_project: Option<PathBuf>,
+    cargo_workspace: bool,
+    cargo_package: bool,
+    cargo_default_run: bool,
+    npm_dev: bool,
+    npm_start: bool,
+    npm_bin: Option<String>,
+    py_scripts: Vec<String>,
 }
 
 pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
@@ -242,6 +257,10 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
     let mut dirs: HashMap<PathBuf, DirInfo> = HashMap::new();
     let mut entries: u64 = 0;
     let last_seen = now_iso8601();
+    let host = opts
+        .host
+        .clone()
+        .unwrap_or_else(HostProfile::detect);
 
     let mut allowed = crate::platform::hidden_scan_roots();
     allowed.extend(opts.allowed_hidden.iter().cloned());
@@ -407,7 +426,8 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .unwrap_or_else(|| "repo".into());
             (String::new(), name)
         });
-        let (launch_command, launch_mode) = launch_for_dir(&dir, info, &mut claimed_files);
+        let (launch_command, launch_mode, intent, caveat) =
+            launch_for_dir(&dir, info, &mut claimed_files, &host);
         let name = if repo.is_empty() {
             dir.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -420,6 +440,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags.push("github".into());
         }
         tags.extend(language_tags(info));
+        extend_plan_tags(&mut tags, intent);
         tools.push(Tool {
             id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
             name,
@@ -435,6 +456,8 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .map(|p| p.to_string_lossy().into_owned()),
             launch_command,
             launch_mode,
+            intent,
+            caveat,
             confidence_score: CONFIDENCE_HIGH_GIT,
             trusted: true,
             favorite: false,
@@ -468,7 +491,8 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
             continue;
         };
-        let (launch_command, launch_mode) = launch_for_dir(&dir, info, &mut claimed_files);
+        let (launch_command, launch_mode, intent, caveat) =
+            launch_for_dir(&dir, info, &mut claimed_files, &host);
         let name = if repo.is_empty() {
             dir.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -476,6 +500,8 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         } else {
             repo.clone()
         };
+        let mut tags = vec!["repo".into(), "github".into(), "release".into()];
+        extend_plan_tags(&mut tags, intent);
         tools.push(Tool {
             id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
             name,
@@ -491,10 +517,12 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .map(|p| p.to_string_lossy().into_owned()),
             launch_command,
             launch_mode,
+            intent,
+            caveat,
             confidence_score: CONFIDENCE_HIGH_RELEASE,
             trusted: true,
             favorite: false,
-            tags: vec!["repo".into(), "github".into(), "release".into()],
+            tags,
             last_seen: last_seen.clone(),
             source_scan_root: owning_root(&dir, &opts.roots),
             ..Default::default()
@@ -516,7 +544,8 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
             continue;
         };
-        let (launch_command, launch_mode) = launch_for_dir(&dir, info, &mut claimed_files);
+        let (launch_command, launch_mode, intent, caveat) =
+            launch_for_dir(&dir, info, &mut claimed_files, &host);
         let name = dir
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
@@ -526,6 +555,8 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         } else {
             CONFIDENCE_MED_MANIFEST
         };
+        let mut tags = vec!["repo".into(), "github".into()];
+        extend_plan_tags(&mut tags, intent);
         tools.push(Tool {
             id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
             name,
@@ -541,10 +572,12 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .map(|p| p.to_string_lossy().into_owned()),
             launch_command,
             launch_mode,
+            intent,
+            caveat,
             confidence_score: score,
             trusted: false,
             favorite: false,
-            tags: vec!["repo".into(), "github".into()],
+            tags,
             last_seen: last_seen.clone(),
             source_scan_root: owning_root(&dir, &opts.roots),
             ..Default::default()
@@ -651,7 +684,11 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
     }
 
     for tool in &mut tools {
-        tool.runtime = detect_runtime(tool.kind, Path::new(&tool.path));
+        if tool.intent == RunIntent::GuiGame {
+            tool.runtime = Runtime::Godot;
+        } else {
+            tool.runtime = detect_runtime(tool.kind, Path::new(&tool.path));
+        }
         let rt = tool.runtime.as_str();
         if !tool.tags.iter().any(|t| t == rt) {
             tool.tags.push(rt.into());
@@ -733,6 +770,11 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             .dirs
             .get(path)
             .is_some_and(|d| d.has_git);
+        if stop_children {
+            if let Some(info) = ctx.dirs.get_mut(path) {
+                probe_checkout(path, info);
+            }
+        }
         let rd = match fs::read_dir(path) {
             Ok(rd) => rd,
             Err(_) => return,
@@ -864,17 +906,131 @@ fn inspect_dir(path: &Path, opts: &ScanOptions, dirs: &mut HashMap<PathBuf, DirI
                         info.description = Some(d);
                     }
                 }
+                match name {
+                    "Cargo.toml" => {
+                        let (w, pkg, dr) = plan::parse_cargo_flags(&text);
+                        info.cargo_workspace = w;
+                        info.cargo_package = pkg;
+                        info.cargo_default_run = dr;
+                    }
+                    "package.json" => apply_package_json(info, &text),
+                    "pyproject.toml" => {
+                        info.py_scripts = plan::parse_pyproject_scripts(&text);
+                    }
+                    _ => {}
+                }
             }
         }
     }
     if path.join("Makefile").is_file() || path.join("makefile").is_file() {
         info.has_makefile = true;
     }
+    let godot = path.join("project.godot");
+    if godot.is_file() {
+        note_godot(info, &godot);
+    }
     if info.peek_binaries.is_empty() {
         info.peek_binaries = peek_binaries(path);
     }
     if info.icon_path.is_none() {
         info.icon_path = find_icon(path);
+    }
+}
+
+const PROBE_SKIP: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".godot",
+    ".venv",
+    "venv",
+    "vendor",
+    "__pycache__",
+    ".cache",
+];
+const PROBE_MAX_DEPTH: u32 = 3;
+const PROBE_MAX_FILES: u32 = 200;
+
+fn probe_checkout(root: &Path, info: &mut DirInfo) {
+    let mut files = 0u32;
+    probe_walk(root, root, 0, &mut files, info);
+}
+
+fn probe_walk(root: &Path, dir: &Path, depth: u32, files: &mut u32, info: &mut DirInfo) {
+    if depth > PROBE_MAX_DEPTH || *files >= PROBE_MAX_FILES {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for ent in rd.flatten() {
+        if *files >= PROBE_MAX_FILES {
+            return;
+        }
+        let name = ent.file_name();
+        let name = name.to_string_lossy();
+        if name_eq_any(name.as_ref(), PROBE_SKIP) {
+            continue;
+        }
+        let child = ent.path();
+        let Ok(md) = ent.file_type() else {
+            continue;
+        };
+        if md.is_dir() {
+            if depth < PROBE_MAX_DEPTH {
+                probe_walk(root, &child, depth + 1, files, info);
+            }
+            continue;
+        }
+        if !md.is_file() {
+            continue;
+        }
+        *files += 1;
+        if name.eq_ignore_ascii_case("project.godot") {
+            note_godot(info, &child);
+        }
+    }
+}
+
+fn note_godot(info: &mut DirInfo, project: &Path) {
+    if info.godot_project.is_none() {
+        info.godot_project = Some(project.to_path_buf());
+    }
+    if info.icon_path.is_some() {
+        return;
+    }
+    if let Some(parent) = project.parent() {
+        for name in ["icon.svg", "icon.png", "icon.webp"] {
+            let p = parent.join(name);
+            if p.is_file() && icon_path_allowed(&p, parent) {
+                info.icon_path = Some(p);
+                return;
+            }
+        }
+    }
+}
+
+fn apply_package_json(info: &mut DirInfo, text: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return;
+    };
+    if let Some(scripts) = v.get("scripts") {
+        info.npm_start = scripts.get("start").and_then(|s| s.as_str()).is_some();
+        info.npm_dev = scripts.get("dev").and_then(|s| s.as_str()).is_some();
+    }
+    if info.npm_bin.is_none() {
+        if let Some(bin) = v.get("bin") {
+            if let Some(raw) = bin.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                info.npm_bin = Some(raw.to_string());
+            } else if let Some(map) = bin.as_object() {
+                for val in map.values() {
+                    if let Some(raw) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        info.npm_bin = Some(raw.to_string());
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1198,15 +1354,50 @@ fn launch_for_dir(
     dir: &Path,
     info: &DirInfo,
     claimed: &mut HashSet<PathBuf>,
-) -> (String, LaunchMode) {
-    match pick_launch(dir, info, claimed) {
-        Some((cmd, mode, file)) => {
-            if let Some(p) = file {
-                claimed.insert(p);
-            }
-            (cmd, mode)
+    host: &HostProfile,
+) -> (String, LaunchMode, RunIntent, Option<String>) {
+    if let Some((cmd, mode, file)) = pick_binaries(dir, info, claimed) {
+        if let Some(p) = file {
+            claimed.insert(p);
         }
-        None => (String::new(), LaunchMode::Gui),
+        return (cmd, mode, RunIntent::OpenProject, None);
+    }
+    let facts = facts_from(dir, info);
+    if facts.godot_project.is_some() {
+        let plan = plan::plan_manifest(&facts, host);
+        return (plan.command, plan.mode, plan.intent, plan.caveat);
+    }
+    if let Some((cmd, mode, file)) = pick_entry_scripts(dir, info, claimed) {
+        if let Some(p) = file {
+            claimed.insert(p);
+        }
+        return (cmd, mode, RunIntent::Cli, None);
+    }
+    let plan = plan::plan_manifest(&facts, host);
+    (plan.command, plan.mode, plan.intent, plan.caveat)
+}
+
+fn facts_from(dir: &Path, info: &DirInfo) -> RepoFacts {
+    let godot = info
+        .godot_project
+        .clone()
+        .or_else(|| {
+            let p = dir.join("project.godot");
+            p.is_file().then_some(p)
+        });
+    RepoFacts {
+        root: dir.to_path_buf(),
+        godot_project: godot,
+        cargo_workspace: info.cargo_workspace,
+        cargo_package: info.cargo_package,
+        cargo_default_run: info.cargo_default_run,
+        npm_dev: info.npm_dev,
+        npm_start: info.npm_start,
+        npm_bin: info.npm_bin.clone(),
+        py_scripts: info.py_scripts.clone(),
+        has_go: dir.join("go.mod").is_file(),
+        has_main_py: dir.join("main.py").is_file(),
+        has_readme: info.has_readme,
     }
 }
 
@@ -1297,77 +1488,7 @@ fn is_entry_script(path: &Path, hint: &str) -> bool {
     launch_name_rank(path, hint) <= 2
 }
 
-fn python_cmd() -> &'static str {
-    if cfg!(windows) {
-        "python"
-    } else {
-        "python3"
-    }
-}
-
-fn npm_launch(dir: &Path) -> Option<(String, LaunchMode)> {
-    let text = read_capped(&dir.join("package.json"), MAX_METADATA_BYTES)?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    if let Some(bin) = v.get("bin") {
-        if let Some(raw) = bin.as_str() {
-            let s = raw.trim();
-            if !s.is_empty() {
-                return Some((
-                    format!("node {}", quote_if_needed(s)),
-                    LaunchMode::Terminal,
-                ));
-            }
-        }
-        if let Some(map) = bin.as_object() {
-            for val in map.values() {
-                if let Some(raw) = val.as_str() {
-                    let s = raw.trim();
-                    if !s.is_empty() {
-                        return Some((
-                            format!("node {}", quote_if_needed(s)),
-                            LaunchMode::Terminal,
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    if v.get("scripts")
-        .and_then(|s| s.get("start"))
-        .and_then(|s| s.as_str())
-        .is_some()
-    {
-        return Some(("npm start".into(), LaunchMode::Terminal));
-    }
-    None
-}
-
-fn manifest_launch(dir: &Path) -> Option<(String, LaunchMode, Option<PathBuf>)> {
-    if dir.join("project.godot").is_file() {
-        return Some(("godot --path .".into(), LaunchMode::Gui, None));
-    }
-    if dir.join("Cargo.toml").is_file() {
-        return Some(("cargo run".into(), LaunchMode::Terminal, None));
-    }
-    if dir.join("package.json").is_file() {
-        if let Some((cmd, mode)) = npm_launch(dir) {
-            return Some((cmd, mode, None));
-        }
-    }
-    if dir.join("go.mod").is_file() {
-        return Some(("go run .".into(), LaunchMode::Terminal, None));
-    }
-    if dir.join("main.py").is_file() {
-        return Some((
-            format!("{} main.py", python_cmd()),
-            LaunchMode::Terminal,
-            None,
-        ));
-    }
-    None
-}
-
-fn pick_launch(
+fn pick_binaries(
     dir: &Path,
     info: &DirInfo,
     claimed: &HashSet<PathBuf>,
@@ -1405,11 +1526,19 @@ fn pick_launch(
             Some(p),
         ));
     }
+    None
+}
 
-    if dir.join("project.godot").is_file() {
-        return Some(("godot --path .".into(), LaunchMode::Gui, None));
-    }
-
+fn pick_entry_scripts(
+    dir: &Path,
+    info: &DirInfo,
+    claimed: &HashSet<PathBuf>,
+) -> Option<(String, LaunchMode, Option<PathBuf>)> {
+    let hint = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let hint = hint.trim_end_matches(".git").to_string();
     let mut scripts: Vec<PathBuf> = info
         .scripts
         .iter()
@@ -1424,8 +1553,7 @@ fn pick_launch(
             Some(p),
         ));
     }
-
-    manifest_launch(dir)
+    None
 }
 
 fn preferred_github(dir: &Path, pairs: &[(String, String)]) -> Option<(String, String)> {
@@ -1479,7 +1607,22 @@ fn language_tags(info: &DirInfo) -> Vec<String> {
     if info.has_makefile {
         t.push("make".into());
     }
+    if info.godot_project.is_some() {
+        t.push("godot".into());
+    }
     t
+}
+
+fn extend_plan_tags(tags: &mut Vec<String>, intent: RunIntent) {
+    let extra = match intent {
+        RunIntent::DocsOnly => "docs-only",
+        RunIntent::GuiGame => "godot",
+        RunIntent::DevServer => "dev-server",
+        _ => return,
+    };
+    if !tags.iter().any(|t| t == extra) {
+        tags.push(extra.into());
+    }
 }
 
 fn tool_from_desktop(path: &Path, roots: &[PathBuf], last_seen: &str) -> Option<Tool> {
@@ -1670,19 +1813,36 @@ fn read_capped(path: &Path, cap: u64) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-fn first_paragraph(text: &str) -> Option<String> {
+pub fn first_paragraph(text: &str) -> Option<String> {
+    let mut lines = text.lines().peekable();
+    if lines.peek().map(|l| l.trim()) == Some("---") {
+        lines.next();
+        for line in lines.by_ref() {
+            if line.trim() == "---" {
+                break;
+            }
+        }
+    }
     let mut buf = String::new();
-    for line in text.lines() {
+    let mut in_html_comment = false;
+    for line in lines {
         let t = line.trim();
-        if t.starts_with('#')
-            || t.starts_with("<<<<<<<")
-            || t.starts_with(">>>>>>>")
-            || t == "======="
-            || t.starts_with('<')
-            || t.starts_with("![")
-            || t.starts_with("[![")
-            || t.starts_with("[!")
-        {
+        if in_html_comment {
+            if t.contains("-->") {
+                in_html_comment = false;
+            }
+            continue;
+        }
+        if t.starts_with("<!--") {
+            if !t.contains("-->") {
+                in_html_comment = true;
+            }
+            continue;
+        }
+        if skip_prose_line(t) {
+            if !buf.is_empty() {
+                break;
+            }
             continue;
         }
         if t.is_empty() {
@@ -1695,22 +1855,155 @@ fn first_paragraph(text: &str) -> Option<String> {
             buf.push(' ');
         }
         buf.push_str(t);
-        if buf.len() > 280 {
-            buf.truncate(277);
-            buf.push_str("...");
+        if buf.len() > 240 {
             break;
         }
     }
+    let buf = unwrap_md_links(&buf);
+    let buf = decode_entities(&buf);
     let buf: String = buf
         .chars()
         .filter(|c| *c != '<' && *c != '>')
         .collect();
-    let buf = buf.trim().to_string();
+    let buf = buf.split_whitespace().collect::<Vec<_>>().join(" ");
+    let buf = truncate_words(&buf, 180);
     if buf.is_empty() {
         None
     } else {
         Some(buf)
     }
+}
+
+fn skip_prose_line(t: &str) -> bool {
+    if t.is_empty() {
+        return false;
+    }
+    t.starts_with('#')
+        || t.starts_with("<<<<<<<")
+        || t.starts_with(">>>>>>>")
+        || t == "======="
+        || t.starts_with('<')
+        || t.starts_with("![")
+        || t.starts_with("[![")
+        || t.starts_with("[!")
+        || t.starts_with("```")
+        || t.starts_with("---")
+        || t.starts_with("***")
+        || t.starts_with("___")
+        || is_md_table_line(t)
+}
+
+fn is_md_table_line(t: &str) -> bool {
+    if !t.contains('|') {
+        return false;
+    }
+    let trimmed = t.trim();
+    if trimmed.starts_with('|') || trimmed.ends_with('|') {
+        return true;
+    }
+    let seps = trimmed.chars().filter(|c| *c == '|').count();
+    seps >= 2 && trimmed.chars().all(|c| c == '|' || c == '-' || c == ':' || c == ' ')
+}
+
+fn unwrap_md_links(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '[' {
+            if let Some((text, next)) = parse_md_link(&chars, i) {
+                out.push_str(&text);
+                i = next;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn parse_md_link(chars: &[char], start: usize) -> Option<(String, usize)> {
+    if start + 1 < chars.len() && chars[start + 1] == '!' {
+        return None;
+    }
+    let mut j = start + 1;
+    while j < chars.len() && chars[j] != ']' {
+        j += 1;
+    }
+    if j >= chars.len() || j + 1 >= chars.len() || chars[j + 1] != '(' {
+        return None;
+    }
+    let text: String = chars[start + 1..j].iter().collect();
+    let mut k = j + 2;
+    while k < chars.len() && chars[k] != ')' {
+        k += 1;
+    }
+    if k >= chars.len() {
+        return None;
+    }
+    Some((text, k + 1))
+}
+
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let decoded = if rest.starts_with("&nbsp;") {
+            rest = &rest[6..];
+            " "
+        } else if rest.starts_with("&amp;") {
+            rest = &rest[5..];
+            "&"
+        } else if rest.starts_with("&lt;") {
+            rest = &rest[4..];
+            "<"
+        } else if rest.starts_with("&gt;") {
+            rest = &rest[4..];
+            ">"
+        } else if rest.starts_with("&quot;") {
+            rest = &rest[6..];
+            "\""
+        } else if rest.starts_with("&apos;") || rest.starts_with("&#39;") {
+            rest = if rest.starts_with("&apos;") {
+                &rest[6..]
+            } else {
+                &rest[5..]
+            };
+            "'"
+        } else if rest.starts_with("&mdash;") || rest.starts_with("&ndash;") {
+            rest = &rest[7..];
+            "-"
+        } else if rest.starts_with("&hellip;") {
+            rest = &rest[8..];
+            "..."
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        out.push_str(decoded);
+    }
+    out.push_str(rest);
+    out
+}
+
+fn truncate_words(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let take = max.saturating_sub(1);
+    let mut end = take;
+    if let Some(idx) = s.get(..take).and_then(|h| h.rfind(|c: char| c.is_whitespace())) {
+        if idx > max / 3 {
+            end = idx;
+        }
+    }
+    let mut out = s[..end].trim_end().to_string();
+    out.push('…');
+    out
 }
 
 fn manifest_description(text: &str, name: &str) -> Option<String> {
@@ -2070,7 +2363,7 @@ mod tests {
     }
 
     #[test]
-    fn pick_launch_skips_docs_and_random_python() {
+    fn launch_for_dir_skips_docs_and_random_python() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -2089,15 +2382,19 @@ mod tests {
         info.scripts.push(dir.join("helper.py"));
         info.scripts.push(dir.join("setup.py"));
         info.has_manifest = true;
-        let claimed = HashSet::new();
-        let (cmd, _, file) = pick_launch(&dir, &info, &claimed).expect("launch");
+        info.has_readme = true;
+        info.cargo_package = true;
+        let mut claimed = HashSet::new();
+        let mut host = HostProfile::empty();
+        host.cargo = true;
+        let (cmd, _, intent, _) = launch_for_dir(&dir, &info, &mut claimed, &host);
         let lower = cmd.to_ascii_lowercase();
         assert!(
             !lower.contains("helper.py") && !lower.contains("setup.py") && !lower.contains("readme"),
             "random python/docs must not be Launch, got {cmd}"
         );
         assert_eq!(cmd, "cargo run");
-        assert!(file.is_none());
+        assert_eq!(intent, RunIntent::Cli);
         assert!(is_junk_launch(&dir.join("README.md")));
         assert!(is_junk_launch(&dir.join("setup.py")));
         assert!(!is_entry_script(&dir.join("helper.py"), "hello"));
@@ -2121,5 +2418,279 @@ mod tests {
             first_paragraph(t).as_deref(),
             Some("A modern native system monitor.")
         );
+    }
+
+    #[test]
+    fn cyberchef_like_html_readme_is_prose() {
+        let t = r#"<img src="images/cyberchef-128x128.png">
+<div align="center">
+<h1>CyberChef</h1>
+</div>
+
+#### The Cyber Swiss Army Knife
+
+<!-- badges -->
+[![build](https://img.shields.io/badge/x)](https://ci.example)
+
+| CI | foo |
+| --- | --- |
+
+CyberChef is a simple, intuitive web app for carrying out all manner of &quot;cyber&quot; operations within a web browser.
+"#;
+        let got = first_paragraph(t).expect("prose");
+        assert!(got.contains("simple, intuitive web app"), "{got}");
+        assert!(got.contains("\"cyber\""), "{got}");
+        assert!(!got.contains("]("), "{got}");
+        assert!(!got.contains("| CI"), "{got}");
+        assert!(!got.contains("img.shields"), "{got}");
+    }
+
+    fn write_git_origin(dir: &Path, url: &str) {
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(
+            dir.join(".git").join("config"),
+            format!("[remote \"origin\"]\n\turl = {url}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn nested_godot_probe_and_missing_engine() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-godot-{nanos}"));
+        let repo = home.join("Projects").join("Deck-of-doom");
+        fs::create_dir_all(repo.join("game")).unwrap();
+        write_git_origin(&repo, "https://github.com/acme/Deck-of-doom.git");
+        fs::write(
+            repo.join("README.md"),
+            "# Deck of Doom\n\nA Godot 4 game. Open `game/project.godot`.\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("game").join("project.godot"),
+            "config_version=5\n[application]\nconfig/name=\"Deck of Doom\"\n",
+        )
+        .unwrap();
+        fs::write(repo.join("game").join("icon.svg"), b"<svg></svg>").unwrap();
+        let tools = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(HostProfile::empty()),
+            ..ScanOptions::default()
+        });
+        let tool = tools
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("Deck-of-doom"))
+            .expect("indexed");
+        assert!(tool.launch_command.is_empty(), "got {}", tool.launch_command);
+        assert_eq!(tool.intent, RunIntent::GuiGame);
+        assert!(
+            tool.caveat.as_deref().unwrap_or("").contains("install Godot"),
+            "{:?}",
+            tool.caveat
+        );
+        assert!(tool.tags.iter().any(|t| t == "godot"));
+        assert_eq!(tool.runtime, Runtime::Godot);
+        assert!(
+            tool.icon_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("icon.svg")),
+            "{:?}",
+            tool.icon_path
+        );
+        let desc = tool.description.as_deref().unwrap_or("");
+        assert!(desc.contains("Godot 4"), "{desc}");
+        let with_engine = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(HostProfile::with_godot("godot")),
+            ..ScanOptions::default()
+        });
+        let run = with_engine
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("Deck-of-doom"))
+            .expect("indexed");
+        assert_eq!(run.launch_command, "godot --path game");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn root_godot_project() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-godot-root-{nanos}"));
+        let repo = home.join("Projects").join("arena");
+        fs::create_dir_all(&repo).unwrap();
+        write_git_origin(&repo, "https://github.com/acme/arena.git");
+        fs::write(repo.join("project.godot"), "config_version=5\n").unwrap();
+        fs::write(repo.join("README.md"), "# Arena\n\nA game.\n").unwrap();
+        let tools = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(HostProfile::with_godot("godot4")),
+            ..ScanOptions::default()
+        });
+        let tool = tools
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("arena"))
+            .expect("indexed");
+        assert_eq!(tool.launch_command, "godot4 --path .");
+        assert_eq!(tool.intent, RunIntent::GuiGame);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn web_app_scripts_dev_scan() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-web-{nanos}"));
+        let repo = home.join("Projects").join("site");
+        fs::create_dir_all(&repo).unwrap();
+        write_git_origin(&repo, "https://github.com/acme/site.git");
+        fs::write(
+            repo.join("package.json"),
+            r#"{"name":"site","scripts":{"dev":"vite"},"repository":"https://github.com/acme/site"}"#,
+        )
+        .unwrap();
+        let mut host = HostProfile::empty();
+        host.npm = true;
+        host.node = true;
+        let tools = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(host),
+            ..ScanOptions::default()
+        });
+        let tool = tools
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("site"))
+            .expect("indexed");
+        assert_eq!(tool.launch_command, "npm run dev");
+        assert_eq!(tool.intent, RunIntent::DevServer);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn python_pyproject_scripts_scan() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-py-{nanos}"));
+        let repo = home.join("Projects").join("chop");
+        fs::create_dir_all(&repo).unwrap();
+        write_git_origin(&repo, "https://github.com/acme/chop.git");
+        fs::write(
+            repo.join("pyproject.toml"),
+            "[project]\nname = \"chop\"\n[project.scripts]\nchop = \"chop.cli:main\"\n",
+        )
+        .unwrap();
+        let mut host = HostProfile::empty();
+        host.uv = true;
+        host.python3 = true;
+        let tools = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(host),
+            ..ScanOptions::default()
+        });
+        let tool = tools
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("chop"))
+            .expect("indexed");
+        assert_eq!(tool.launch_command, "uv run chop");
+        assert_eq!(tool.intent, RunIntent::Cli);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn docs_only_repo_scan() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-docs-{nanos}"));
+        let repo = home.join("Projects").join("guide");
+        fs::create_dir_all(&repo).unwrap();
+        write_git_origin(&repo, "https://github.com/acme/guide.git");
+        fs::write(repo.join("README.md"), "# Guide\n\nHow to cook pasta.\n").unwrap();
+        let tools = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(HostProfile::empty()),
+            ..ScanOptions::default()
+        });
+        let tool = tools
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("guide"))
+            .expect("indexed");
+        assert!(tool.launch_command.is_empty());
+        assert_eq!(tool.intent, RunIntent::DocsOnly);
+        assert_eq!(tool.caveat.as_deref(), Some("Docs-only repository"));
+        assert!(tool.tags.iter().any(|t| t == "docs-only"));
+        assert_eq!(tool.description.as_deref(), Some("How to cook pasta."));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn cargo_workspace_no_default_run_scan() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-ws-{nanos}"));
+        let repo = home.join("Projects").join("workspace");
+        fs::create_dir_all(&repo).unwrap();
+        write_git_origin(&repo, "https://github.com/acme/workspace.git");
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/foo\"]\n",
+        )
+        .unwrap();
+        fs::write(repo.join("README.md"), "# WS\n\nA rust workspace.\n").unwrap();
+        let mut host = HostProfile::empty();
+        host.cargo = true;
+        let tools = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(host),
+            ..ScanOptions::default()
+        });
+        let tool = tools
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("workspace"))
+            .expect("indexed");
+        assert!(tool.launch_command.is_empty(), "{}", tool.launch_command);
+        assert_eq!(tool.intent, RunIntent::Inspect);
+        assert!(
+            tool.caveat.as_deref().unwrap_or("").contains("default-run"),
+            "{:?}",
+            tool.caveat
+        );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn iconless_repo_has_no_remote_url_guess() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-nologo-{nanos}"));
+        let repo = home.join("Projects").join("nologo");
+        fs::create_dir_all(&repo).unwrap();
+        write_git_origin(&repo, "https://github.com/acme/nologo.git");
+        fs::write(repo.join("README.md"), "# NoLogo\n\nPlain text only.\n").unwrap();
+        let tools = scan(&ScanOptions {
+            roots: vec![home.join("Projects")],
+            host: Some(HostProfile::empty()),
+            ..ScanOptions::default()
+        });
+        let tool = tools
+            .iter()
+            .find(|t| t.github_repo.as_deref() == Some("nologo"))
+            .expect("indexed");
+        assert!(tool.icon_path.is_none());
+        let _ = fs::remove_dir_all(&home);
     }
 }

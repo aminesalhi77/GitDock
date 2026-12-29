@@ -87,9 +87,8 @@ pub fn format_exec_line(command: &str) -> String {
 
 pub fn desktop_body(tool: &Tool) -> String {
     let exec = if tool.launch_command.trim().is_empty() {
-        // Open the folder / README via gitdock is not available as a helper;
-        // fall back to xdg-open on the path.
-        format_exec_line(&format!("xdg-open {}", tool.path))
+        // Inspect fallback: open the tool path. Quote so spaces stay one argv.
+        format!("xdg-open {}", quote_exec_arg(&tool.path))
     } else {
         format_exec_line(&tool.launch_command)
     };
@@ -257,6 +256,18 @@ mod tests {
         let body = desktop_body(&t);
         validate_desktop(&body).unwrap();
         assert!(body.contains("100%%"), "{body}");
+    }
+
+    #[test]
+    fn empty_launch_pins_quoted_xdg_open() {
+        let mut t = tool_with_cmd("");
+        t.path = "/opt/Cool Tool/game".into();
+        let body = desktop_body(&t);
+        validate_desktop(&body).unwrap();
+        assert!(
+            body.contains(r#"Exec=xdg-open "/opt/Cool Tool/game""#),
+            "{body}"
+        );
     }
 
     #[test]

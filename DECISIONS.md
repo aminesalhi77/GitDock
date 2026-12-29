@@ -84,6 +84,10 @@ Desktop package version is `0.1.0` in `package.json`, `src-tauri/tauri.conf.json
 
 Repo icons are resolved in order: `assets/icon.{png,svg}`, `assets/logo.{png,svg}`, `app-icon.png`, `src-tauri/icons/icon.png`, `public/icon.png`, `docs/logo.png`, then root `icon`/`logo` png/svg, then a sibling `.desktop` `Icon=` (relative name or path under that directory; no icon-theme walk). Served only via existing `tool_icon` / `/api/icon` when the file is under the tool tree, png/svg/ico, not under `.git`/`.ssh`/similar, and ≤ 2 MiB. Missing or blocked icons use an accent-soft tile (`--accent-soft`) with the GitDock mark and a monogram.
 
+## Run plan, nested probe, fallback icons (Phase 22)
+
+Scan stays read-only and offline. After a `.git` beacon, GitDock does a bounded nested probe (depth 3, 200 files, skip `.git` / `node_modules` / `target` / `.godot` / venv / vendor) so nested `project.godot` is found. `HostProfile` is PATH + Flatpak **directory** presence (no spawn). A deterministic `LaunchPlan` stores one argv plus `intent` / `caveat` (`gui-game`, `dev-server`, `cli`, `docs-only`, `inspect`). Missing Godot or a Cargo workspace without `default-run` leaves Launch empty; the UI Inspects (README) instead of a dead-end error. Icons never mount guessed `raw.githubusercontent.com` URLs: accent monogram first, local `tool_icon` only after decode. README prose skips HTML/badges/tables and unwraps `[text](url)`. UI motion is `transform`/`opacity` only, gated by `prefers-reduced-motion`.
+
 ## Identity
 
 Authors are “GitDock Contributors”.
