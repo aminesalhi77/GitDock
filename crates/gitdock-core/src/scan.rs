@@ -2698,8 +2698,10 @@ mod tests {
             "[remote \"origin\"]\n\turl = https://github.com/acme/hello.git\n",
         )
         .unwrap();
+        // Documents/GitHub is a named seed (full depth). $HOME stays a shallow
+        // probe so Pictures is pruned instead of crawled.
         let tools = scan(&ScanOptions {
-            roots: vec![home.clone()],
+            roots: vec![home.join("Documents"), home.clone()],
             include_unknown_executables: false,
             home: Some(home.clone()),
             ..ScanOptions::default()
