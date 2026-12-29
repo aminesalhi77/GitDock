@@ -15,6 +15,7 @@ const MAX_BODY: usize = 256 * 1024;
 const INDEX_HTML: &str = include_str!("../../../src/index.html");
 const APP_CSS: &str = include_str!("../../../src/app.css");
 const APP_JS: &str = include_str!("../../../src/app.js");
+const BOOTSTRAP_JS: &str = include_str!("../../../src/bootstrap.js");
 
 pub fn run(cfg: AppConfig) -> Result<(), String> {
     let bind = cfg.bind.clone();
@@ -138,6 +139,11 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
             200,
             "application/javascript; charset=utf-8",
             APP_JS.as_bytes().to_vec(),
+        ),
+        ("GET", "/bootstrap.js") => (
+            200,
+            "application/javascript; charset=utf-8",
+            BOOTSTRAP_JS.as_bytes().to_vec(),
         ),
         ("GET", "/health") => json_ok(json!({"ok": true})),
         ("GET", "/api/tools") => {
@@ -483,6 +489,18 @@ mod tests {
         assert!(http.contains("MAX_BODY"));
         assert!(js.contains("extract: !!args.extract"));
         assert!(tauri.contains("extract: Option<bool>"));
+        assert!(INDEX_HTML.contains("src=\"bootstrap.js\""));
+        assert!(INDEX_HTML.contains("src=\"app.js\""));
+        assert!(!INDEX_HTML.contains("?v="));
+        assert!(INDEX_HTML.contains("href=\"#settingsView\""));
+        assert!(INDEX_HTML.contains("href=\"#discover\""));
+        assert!(!INDEX_HTML.contains("<script>\n"));
+        assert!(APP_CSS.contains("#settingsView:target"));
+        assert!(!APP_JS.contains("??"));
+        assert!(!APP_JS.contains("catch {"));
+        assert!(!BOOTSTRAP_JS.contains("??"));
+        assert!(!BOOTSTRAP_JS.contains("catch {"));
+        assert!(http.contains("\"/bootstrap.js\""));
     }
 
     #[test]

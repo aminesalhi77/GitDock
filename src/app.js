@@ -1,5 +1,5 @@
 /* GitDock UI — no framework. */
-const BUILD = "0.1.1";
+const BUILD = "0.1.2";
 const ICONS = {
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
   list: '<svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
@@ -77,24 +77,24 @@ function readStoredTheme() {
   try {
     const t = localStorage.getItem(THEME_KEY);
     if (t === "light" || t === "dark" || t === "system") return t;
-  } catch { /* private mode */ }
+  } catch (err) { /* private mode */ }
   return null;
 }
 
 function writeStoredTheme(theme) {
-  try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode */ }
+  try { localStorage.setItem(THEME_KEY, theme); } catch (err) { /* private mode */ }
 }
 
 function readStoredAccent() {
   try {
     const a = localStorage.getItem(ACCENT_KEY);
     if (ACCENTS.indexOf(a) !== -1) return a;
-  } catch { /* private mode */ }
+  } catch (err) { /* private mode */ }
   return null;
 }
 
 function writeStoredAccent(accent) {
-  try { localStorage.setItem(ACCENT_KEY, accent); } catch { /* private mode */ }
+  try { localStorage.setItem(ACCENT_KEY, accent); } catch (err) { /* private mode */ }
 }
 
 function applyAccent(accent) {
@@ -119,12 +119,12 @@ function readView() {
   try {
     const v = localStorage.getItem(VIEW_KEY);
     if (v === "list" || v === "grid") return v;
-  } catch { /* private mode */ }
+  } catch (err) { /* private mode */ }
   return "grid";
 }
 
 function writeView(view) {
-  try { localStorage.setItem(VIEW_KEY, view); } catch { /* private mode */ }
+  try { localStorage.setItem(VIEW_KEY, view); } catch (err) { /* private mode */ }
 }
 
 function resolvedDark(theme) {
@@ -228,7 +228,7 @@ async function httpInvoke(cmd, args) {
       return json("/api/open-editor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
     case "check_updates": {
       const r = await json("/api/check-updates", { method: "POST" });
-      return typeof r === "number" ? r : (r && (r.marked ?? r));
+      return typeof r === "number" ? r : (r && ((r.marked != null ? r.marked : r)));
     }
     case "set_launch_opts":
       return json("/api/launch-opts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, working_dir: args.working_dir, env_vars: args.env_vars }) });
@@ -253,7 +253,7 @@ async function apiFetch(path, opts) {
   const res = await fetch(path, opts);
   const text = await res.text();
   let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+  try { data = text ? JSON.parse(text) : null; } catch (err) { data = { error: text }; }
   if (!res.ok) {
     const err = new Error((data && data.error) || res.statusText);
     err.status = res.status;
@@ -569,6 +569,7 @@ function renderDetail() {
   const pane = document.getElementById("detail");
   const body = document.getElementById("detailBody");
   const tool = state.selected;
+  if (!pane || !body) return;
   if (!tool) {
     pane.classList.add("hidden");
     return;
@@ -654,7 +655,8 @@ function showMenu(x, y, tool) {
 }
 
 function hideMenu() {
-  document.getElementById("menu").classList.add("hidden");
+  const menu = document.getElementById("menu");
+  if (menu) menu.classList.add("hidden");
 }
 
 async function act(cmd, tool, ok) {
@@ -777,8 +779,9 @@ async function loadStatus() {
     const s = await invokeCmd("get_status");
     state.lastStatus = s;
     const dot = document.querySelector(".status .dot");
-    document.getElementById("statusText").textContent = s.message || s.status;
-    dot.className = "dot " + (s.status || "idle");
+    const st = document.getElementById("statusText");
+    if (st) st.textContent = s.message || s.status;
+    if (dot) dot.className = "dot " + (s.status || "idle");
     if (s.status === "error" || s.error) {
       showError(s.error || s.message || "Scan failed");
     }
@@ -786,7 +789,8 @@ async function loadStatus() {
     return s;
   } catch (err) {
     const dot = document.querySelector(".status .dot");
-    document.getElementById("statusText").textContent = "IPC error";
+    const st = document.getElementById("statusText");
+    if (st) st.textContent = "IPC error";
     if (dot) dot.className = "dot error";
     showError(`Could not reach GitDock: ${err.message || err}`);
     return null;
@@ -873,6 +877,15 @@ function setPane(name) {
   const sb = el("settingsBtn");
   if (sb) sb.classList.toggle("active", state.pane === "settings");
   if (state.pane === "discover" && !state.discoverHits.length) renderDiscoverResults([]);
+  try {
+    if (state.pane === "grid" && (location.hash === "#settingsView" || location.hash === "#discover")) {
+      if (history.replaceState) {
+        history.replaceState(null, "", location.pathname + location.search);
+      } else {
+        location.hash = "";
+      }
+    }
+  } catch (e) { /* file:// */ }
 }
 
 function setDiscoverOpen(on) {
@@ -1280,6 +1293,7 @@ async function boot() {
 }
 
 function bind() {
+  window.__gdBound = true;
   document.documentElement.setAttribute("data-js", "1");
   const stamp = el("buildStamp");
   if (stamp) stamp.textContent = `v${BUILD} · Local GitHub tools`;
@@ -1287,7 +1301,7 @@ function bind() {
   const nav = el("nav");
   if (nav) {
     nav.addEventListener("click", (ev) => {
-      const btn = ev.target.closest("button");
+      const btn = ev.target.closest("button, a");
       if (!btn || !nav.contains(btn)) return;
       ev.preventDefault();
       ev.stopPropagation();
@@ -1315,11 +1329,11 @@ function bind() {
   }
   onClick("rescan", rescan);
   onClick("emptyRescan", rescan);
-  onClick("emptyConfigure", openSettings);
   onClick("themeBtn", toggleTheme);
   onClick("updatesBtn", checkUpdates);
-  onClick("settingsBtn", openSettings);
-  onClick("settingsClose", () => setPane("grid"));
+  onClick("settingsBtn", (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); openSettings(); });
+  onClick("emptyConfigure", (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); openSettings(); });
+  onClick("settingsClose", (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); setPane("grid"); });
   onClick("settingsSave", saveConfig);
   const localBtn = document.getElementById("localToolsBtn");
   if (localBtn) {
@@ -1357,10 +1371,15 @@ function bind() {
   document.addEventListener("click", (ev) => {
     if (!ev.target.closest("#menu")) hideMenu();
   });
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    const t = state.config.theme || readStoredTheme() || "system";
-    if (t === "system") applyTheme("system");
-  });
+  try {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onScheme = () => {
+      const t = state.config.theme || readStoredTheme() || "system";
+      if (t === "system") applyTheme("system");
+    };
+    if (mq.addEventListener) mq.addEventListener("change", onScheme);
+    else if (mq.addListener) mq.addListener(onScheme);
+  } catch (e) { /* no matchMedia */ }
   document.addEventListener("keydown", (ev) => {
     const palOpen = !document.getElementById("palette").classList.contains("hidden");
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
