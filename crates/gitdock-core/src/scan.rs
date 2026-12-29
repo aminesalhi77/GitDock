@@ -2408,12 +2408,11 @@ fn decode_entities(s: &str) -> String {
         } else if rest.starts_with("&quot;") {
             rest = &rest[6..];
             "\""
-        } else if rest.starts_with("&apos;") || rest.starts_with("&#39;") {
-            rest = if rest.starts_with("&apos;") {
-                &rest[6..]
-            } else {
-                &rest[5..]
-            };
+        } else if let Some(tail) = rest.strip_prefix("&apos;") {
+            rest = tail;
+            "'"
+        } else if rest.starts_with("&#39;") {
+            rest = &rest[5..];
             "'"
         } else if rest.starts_with("&mdash;") || rest.starts_with("&ndash;") {
             rest = &rest[7..];

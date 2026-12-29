@@ -277,8 +277,8 @@ fn replace_index_tx(tx: &Transaction<'_>, idx: &ToolIndex) -> Result<()> {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 id,
-                over.favorite.map(|v| i64::from(v)),
-                over.trusted.map(|v| i64::from(v)),
+                over.favorite.map(i64::from),
+                over.trusted.map(i64::from),
                 tags,
                 over.working_dir,
                 env

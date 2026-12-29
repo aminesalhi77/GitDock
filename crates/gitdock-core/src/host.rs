@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Read-only snapshot of launchers on this machine. Never executes probed binaries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,20 +115,23 @@ fn bin_on_path(name: &str) -> bool {
     false
 }
 
-fn candidate_in_dir(dir: &PathBuf, name: &str) -> bool {
-    let p = dir.join(name);
-    if p.is_file() {
-        return true;
-    }
+fn candidate_in_dir(dir: &Path, name: &str) -> bool {
     #[cfg(windows)]
     {
+        if dir.join(name).is_file() {
+            return true;
+        }
         for ext in ["exe", "bat", "cmd"] {
             if dir.join(format!("{name}.{ext}")).is_file() {
                 return true;
             }
         }
+        false
     }
-    false
+    #[cfg(not(windows))]
+    {
+        dir.join(name).is_file()
+    }
 }
 
 #[cfg(test)]

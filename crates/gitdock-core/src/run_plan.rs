@@ -25,11 +25,12 @@ pub fn status_of(
             return "missing-runtime".into();
         }
     }
-    if intent == RunIntent::DocsOnly || intent == RunIntent::Inspect || intent == RunIntent::Unknown
+    if (intent == RunIntent::DocsOnly
+        || intent == RunIntent::Inspect
+        || intent == RunIntent::Unknown)
+        && command.trim().is_empty()
     {
-        if command.trim().is_empty() {
-            return "inspect".into();
-        }
+        return "inspect".into();
     }
     if command.trim().is_empty() {
         "inspect".into()
