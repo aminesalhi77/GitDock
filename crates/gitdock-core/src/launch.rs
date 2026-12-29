@@ -24,9 +24,21 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
         )));
     }
 
-    // Never blindly exec an empty command (repo with no binary, etc.).
+    // Never blindly exec an empty command, and never open README/markdown as Launch.
     if tool.launch_command.trim().is_empty() {
-        return open_readme_or_github(tool);
+        return Err(Error::new(
+            "no runnable command for this repo (no binary, Godot project, Cargo, npm, or Go entry)",
+        ));
+    }
+    if is_docs_launch(&tool.launch_command) {
+        return Err(Error::new(
+            "refusing to launch a documentation file — no runnable command",
+        ));
+    }
+    if is_random_python_launch(tool) {
+        return Err(Error::new(
+            "refusing to launch a helper Python file — no runnable command",
+        ));
     }
 
     match tool.kind {
@@ -40,7 +52,6 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
                 launch_direct(tool)
             }
         }
-        ToolKind::Repo if tool.launch_command.trim().is_empty() => open_readme_or_github(tool),
         _ => {
             if tool.path.ends_with(".app") && tool.launch_mode == LaunchMode::Gui {
                 crate::platform::open_target(&tool.path)?;
@@ -52,6 +63,71 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
             }
         }
     }
+}
+
+fn is_random_python_launch(tool: &Tool) -> bool {
+    let argv = split_exec(&tool.launch_command);
+    if argv.is_empty() {
+        return false;
+    }
+    let interp = argv[0].to_ascii_lowercase();
+    let script = if interp.contains("python") {
+        argv.get(1).map(String::as_str).unwrap_or("")
+    } else {
+        argv[0].as_str()
+    };
+    let path = Path::new(script);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext != "py" {
+        return false;
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let hint = tool
+        .github_repo
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(tool.name.as_str())
+        .to_ascii_lowercase();
+    let hint = hint.trim_end_matches(".git");
+    if matches!(
+        stem.as_str(),
+        "main" | "cli" | "app" | "run" | "__main__" | "start" | "launch"
+    ) {
+        return false;
+    }
+    if !hint.is_empty() && (stem == hint || stem.starts_with(&format!("{hint}-"))) {
+        return false;
+    }
+    true
+}
+
+fn is_docs_launch(command: &str) -> bool {
+    let argv = split_exec(command);
+    if argv.is_empty() {
+        return false;
+    }
+    argv.iter().any(|arg| {
+        let name = Path::new(arg)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(arg)
+            .to_ascii_lowercase();
+        name.ends_with(".md")
+            || name.ends_with(".markdown")
+            || name.ends_with(".rst")
+            || name == "readme"
+            || name.starts_with("readme.")
+            || name == "setup.py"
+            || name == "conftest.py"
+    })
 }
 
 fn apply_cwd_and_env(cmd: &mut Command, tool: &Tool) {
@@ -70,7 +146,7 @@ fn apply_cwd_and_env(cmd: &mut Command, tool: &Tool) {
 fn launch_direct(tool: &Tool) -> Result<LaunchOutcome> {
     let argv = split_exec(&tool.launch_command);
     if argv.is_empty() {
-        return open_readme_or_github(tool);
+        return Err(Error::new("empty launch command"));
     }
     let mut cmd = Command::new(&argv[0]);
     if argv.len() > 1 {
@@ -350,5 +426,20 @@ mod tests {
         t.path = "/tmp/gitdock-missing-repo-path".into();
         let err = launch(&t, true);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn refuses_readme_and_setup_py() {
+        let mut t = untrusted_tool();
+        t.trusted = true;
+        t.kind = ToolKind::Repo;
+        t.launch_command = "/tmp/hello/README.md".into();
+        assert!(launch(&t, true).unwrap_err().message().contains("documentation"));
+        t.launch_command = "python3 setup.py".into();
+        assert!(launch(&t, true).unwrap_err().message().contains("documentation"));
+        t.launch_command = "/tmp/hello/helper.py".into();
+        t.github_repo = Some("hello".into());
+        t.name = "hello".into();
+        assert!(launch(&t, true).unwrap_err().message().contains("helper Python"));
     }
 }

@@ -38,7 +38,7 @@ Covered automatically:
 - Home scan skips `Pictures` and finds a clone under `Documents/GitHub`; `.local/share` is not fully walked when only `.local/bin` is allowed
 - GitHub-only scan indexes a `github.com` `.git` origin, skips GitLab origins and bare AppImages; extras flags bring those back
 - Home scan indexes `~/GitDock` from a Cargo.toml GitHub URL and `~/acme/cli` via a nested `.git` origin, without walking `Pictures`
-- Desktop UI is version 0.1.4: cards use the repo logo (README/`static`/`assets` files, then GitHub raw, then owner avatar); Discover rows put Show assets on the right; Grid/List labeled toggle
+- Desktop UI is version 0.1.5: cards use the repo logo (clone assets / README / GitHub raw) and never GitHub profile photos; click opens an animated Launch/Return panel (no X); Launch refuses README/random `.py`; Discover Search queries GitHub and shows logos + stars; click a hit for Install + Return
 
 ## Tauri desktop
 
