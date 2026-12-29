@@ -2,9 +2,5 @@
   "identifier": "default",
   "description": "Default GitDock window capability",
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "core:event:default",
-    "core:window:default"
-  ]
+  "permissions": ["core:default"]
 }

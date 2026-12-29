@@ -1,11 +1,11 @@
 [package]
 name = "gitdock-core"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-authors.workspace = true
-repository.workspace = true
-rust-version.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["GitDock Contributors"]
+repository = "https://github.com/aminesalhi77/GitDock"
+rust-version = "1.88"
 description = "Detection, index, launch, and desktop-entry logic for GitDock"
 
 [features]
@@ -14,5 +14,5 @@ watch = []
 github-meta = []
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

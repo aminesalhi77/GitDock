@@ -6,12 +6,12 @@ A cross-platform desktop application that scans the home directory, detects tool
 
 ## Desktop app (Tauri v2)
 
-Requires Rust 1.88+, Node 20+, and platform WebView libraries.
+Requires Rust 1.88+, Node 20+, and platform WebView libraries. Full OS-specific commands: **[BUILD_LOCALLY.md](BUILD_LOCALLY.md)**.
 
-**Linux**
+**Linux (Ubuntu 24.04+ / Debian 13)**
 
 ```sh
-sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
 npm install
 npm run tauri build
 ```

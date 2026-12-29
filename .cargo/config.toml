@@ -1,8 +1,6 @@
-[source.crates-io]
-replace-with = "vendored-sources"
-
-[source.vendored-sources]
-directory = "vendor"
-
-[net]
-offline = true
+# Cargo uses crates.io by default. That is required for the Tauri v2 graph in src-tauri/.
+#
+# vendor/ still contains serde for airgapped library tests in this repo:
+#   cargo test --offline \
+#     --config 'source.crates-io.replace-with="vendored-sources"' \
+#     --config 'source.vendored-sources.directory="vendor"'

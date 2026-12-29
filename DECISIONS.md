@@ -4,9 +4,9 @@
 
 GitDock is a Tauri v2 desktop app (`src-tauri/`, frontend in `src/`). Core logic stays in `crates/gitdock-core` and is exposed as `#[tauri::command]` handlers. The previous localhost HTTP UI is kept only as an optional CLI (`gitdock serve`, default bind `127.0.0.1:4781`).
 
-Tauri was chosen over egui because the existing icon-grid CSS already met the visual bar, and Tauri v2 is the requested cross-platform shell (Windows / macOS / Linux). `src-tauri` is **not** a member of the library workspace: `cargo test` at the repo root stays offline against `vendor/`. GitHub Actions removes `.cargo/config.toml` so the Tauri crate graph resolves from crates.io.
+Tauri was chosen over egui because the existing icon-grid CSS already met the visual bar, and Tauri v2 is the requested cross-platform shell (Windows / macOS / Linux). `src-tauri` is **not** a member of the library workspace so `cargo test` at the repo root does not compile WebKit. Cargo fetches from **crates.io** (no `replace-with = "vendored-sources"`). `vendor/` remains only as an optional airgapped snapshot of serde.
 
-Local Linux linking still needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev`, `librsvg2-dev`, `libappindicator3-dev`). This sandbox cannot `apt-get` those packages (deb.debian.org is blocked) and cannot fetch crates.io, so `npx tauri build` is expected to fail here and succeed on `ubuntu-latest` / `macos-latest` / `windows-latest`.
+Linux linking needs WebKitGTK 4.1. See `BUILD_LOCALLY.md`. This sandbox cannot `apt-get` or reach crates.io, so `npx tauri build` is not run here; GitHub Actions and the developer machine are the intended compile hosts.
 
 Pacman is a first-class `tauri-cli` 2.13 bundle target (`deb`, `rpm`, `pacman`, `appimage` on Linux).
 

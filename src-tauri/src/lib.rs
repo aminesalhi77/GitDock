@@ -5,38 +5,38 @@ use gitdock_core::config::AppConfig;
 use gitdock_core::service::AppState;
 use gitdock_core::tool::Tool;
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn list_tools(state: tauri::State<Arc<AppState>>, q: Option<String>, filter: Option<String>) -> Vec<Tool> {
     state.list_tools(&q.unwrap_or_default(), &filter.unwrap_or_else(|| "all".into()))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn get_status(state: tauri::State<Arc<AppState>>) -> gitdock_core::ScanStatus {
     state.status()
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn get_config(state: tauri::State<Arc<AppState>>) -> AppConfig {
     state.get_config()
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn save_config(state: tauri::State<Arc<AppState>>, config: AppConfig) -> Result<(), String> {
     state.put_config(config).map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn scan_now(state: tauri::State<Arc<AppState>>) -> Result<(), String> {
     state.start_scan();
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn launch_tool(state: tauri::State<Arc<AppState>>, id: String, confirm: bool) -> Result<(), String> {
     state.launch_id(&id, confirm).map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn pin_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, String> {
     state
         .pin_id(&id)
@@ -44,7 +44,7 @@ fn pin_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, St
         .map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn set_favorite(
     state: tauri::State<Arc<AppState>>,
     id: String,
@@ -55,33 +55,33 @@ fn set_favorite(
         .map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn forget_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
     state.forget(&id).map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn open_folder(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
     state
         .open_folder_id(&id)
         .map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn open_readme(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
     state
         .open_readme_id(&id)
         .map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn open_github(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
     state
         .open_github_id(&id)
         .map_err(|e| e.message().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn tool_icon(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, String> {
     let (bytes, ctype) = state.icon_bytes(&id).map_err(|e| e.message().to_string())?;
     Ok(format!("data:{ctype};base64,{}", b64(&bytes)))
