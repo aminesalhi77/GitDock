@@ -47,7 +47,7 @@ const state = {
   view: "grid",
   paletteIndex: 0,
   paletteHits: [],
-  config: { include_unknown_executables: false, github_metadata: false, github_only: true, theme: "system", accent: "terracotta", scan_roots: [], download_dir: null, github_token: "" },
+  config: { include_unknown_executables: false, github_metadata: false, github_only: true, include_other_git: false, include_local_apps: false, theme: "system", accent: "terracotta", scan_roots: [], download_dir: null, github_token: "" },
   discoverOpen: false,
   discoverChip: "all",
   discoverHits: [],
@@ -1011,6 +1011,8 @@ function applyLocalToggle() {
   }
   const box = document.getElementById("optShowLocal");
   if (box) box.checked = showLocal;
+  const only = document.getElementById("optGithubOnly");
+  if (only) only.checked = !showLocal;
 }
 
 async function setShowLocal(show) {
@@ -1019,7 +1021,8 @@ async function setShowLocal(show) {
   applyLocalToggle();
   try {
     await invokeCmd("save_config", { config: state.config });
-    await loadTools();
+    if (show) await rescan();
+    else await loadTools();
   } catch (e) {
     state.config.github_only = prev;
     applyLocalToggle();
@@ -1030,6 +1033,10 @@ async function setShowLocal(show) {
 function fillSettings() {
   document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
   document.getElementById("optGithub").checked = !!state.config.github_metadata;
+  const other = document.getElementById("optOtherGit");
+  if (other) other.checked = !!state.config.include_other_git;
+  const localApps = document.getElementById("optLocalApps");
+  if (localApps) localApps.checked = !!state.config.include_local_apps;
   applyLocalToggle();
   const roots = scanRoots();
   document.getElementById("optRoots").value = (state.config.scan_roots && state.config.scan_roots.length
@@ -1071,8 +1078,14 @@ async function loadConfig() {
 async function saveConfig() {
   state.config.include_unknown_executables = document.getElementById("optUnknown").checked;
   state.config.github_metadata = document.getElementById("optGithub").checked;
+  const only = document.getElementById("optGithubOnly");
   const showLocal = document.getElementById("optShowLocal");
-  state.config.github_only = !(showLocal && showLocal.checked);
+  if (only) state.config.github_only = !!only.checked;
+  else state.config.github_only = !(showLocal && showLocal.checked);
+  const other = document.getElementById("optOtherGit");
+  state.config.include_other_git = !!(other && other.checked);
+  const localApps = document.getElementById("optLocalApps");
+  state.config.include_local_apps = !!(localApps && localApps.checked);
   applyLocalToggle();
   state.config.scan_roots = document.getElementById("optRoots").value
     .split("\n")

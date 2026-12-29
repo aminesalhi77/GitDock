@@ -15,9 +15,15 @@ pub struct AppConfig {
     pub include_unknown_executables: bool,
     #[serde(default)]
     pub github_metadata: bool,
-    /// When true (default), the main launcher hides tools without GitHub provenance.
+    /// When true (default), scan and All list GitHub-provenance tools only.
     #[serde(default = "default_true")]
     pub github_only: bool,
+    /// Index git checkouts whose origin is not github.com.
+    #[serde(default)]
+    pub include_other_git: bool,
+    /// Index AppImages, .desktop entries, and .app bundles without GitHub metadata.
+    #[serde(default)]
+    pub include_local_apps: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_accent")]
@@ -75,6 +81,8 @@ impl Default for AppConfig {
             include_unknown_executables: false,
             github_metadata: false,
             github_only: true,
+            include_other_git: false,
+            include_local_apps: false,
             theme: default_theme(),
             accent: default_accent(),
             watch: false,
@@ -147,6 +155,8 @@ impl fmt::Debug for AppConfig {
             .field("include_unknown_executables", &self.include_unknown_executables)
             .field("github_metadata", &self.github_metadata)
             .field("github_only", &self.github_only)
+            .field("include_other_git", &self.include_other_git)
+            .field("include_local_apps", &self.include_local_apps)
             .field("theme", &self.theme)
             .field("accent", &self.accent)
             .field("watch", &self.watch)
@@ -222,6 +232,9 @@ mod tests {
     fn github_only_defaults_true() {
         let cfg: AppConfig = serde_json::from_str("{}").unwrap();
         assert!(cfg.github_only);
+        assert!(!cfg.include_other_git);
+        assert!(!cfg.include_local_apps);
         assert!(AppConfig::default().github_only);
+        assert!(!AppConfig::default().include_other_git);
     }
 }

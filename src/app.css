@@ -416,6 +416,27 @@ a { color: var(--text); text-decoration-color: var(--muted); }
   max-height: calc(100vh - 48px);
   overflow: auto;
 }
+.settings-card { width: min(520px, calc(100% - 32px)); }
+.settings-section {
+  margin: 4px 0 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.settings-section:first-of-type { border-top: 0; padding-top: 0; }
+.settings-section h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.settings-section .hint { margin: 0 0 10px 26px; }
+.settings-section code {
+  font-size: 12px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 5px;
+}
 .modal-card pre,
 textarea, select {
   background: var(--sidebar);

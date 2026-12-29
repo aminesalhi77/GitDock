@@ -127,6 +127,12 @@ fn should_descend(parent: &Path, child: &Path, root: &Path, allowed: &[PathBuf])
 pub struct ScanOptions {
     pub roots: Vec<PathBuf>,
     pub include_unknown_executables: bool,
+    /// When true (default), only GitHub-provenance tools are indexed.
+    pub github_only: bool,
+    /// Index git checkouts whose origin is not github.com.
+    pub include_other_git: bool,
+    /// Index AppImages / desktop / .app even without GitHub metadata.
+    pub include_local_apps: bool,
     pub max_file_bytes: u64,
     pub max_symlink_depth: u32,
     pub max_depth: u32,
@@ -140,6 +146,9 @@ impl Default for ScanOptions {
         Self {
             roots: default_scan_roots(),
             include_unknown_executables: false,
+            github_only: true,
+            include_other_git: false,
+            include_local_apps: false,
             max_file_bytes: MAX_METADATA_BYTES,
             max_symlink_depth: SYMLINK_DEPTH_LIMIT,
             max_depth: MAX_DEPTH,
@@ -149,8 +158,15 @@ impl Default for ScanOptions {
     }
 }
 
+impl ScanOptions {
+    fn index_local_apps(&self) -> bool {
+        !self.github_only || self.include_local_apps
+    }
+}
+
 #[derive(Default)]
 struct DirInfo {
+    has_git: bool,
     git_origin: Option<String>,
     github_from_text: Vec<(String, String)>,
     description: Option<String>,
@@ -223,6 +239,9 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         if owner.is_some() {
             tags.push("github".into());
         }
+        if owner.is_none() && !opts.index_local_apps() {
+            continue;
+        }
         let tool = Tool {
             id: stable_id(ToolKind::Appimage.as_str(), &path.to_string_lossy()),
             name,
@@ -264,6 +283,9 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         if owner.is_some() {
             tags.push("github".into());
         }
+        if owner.is_none() && !opts.index_local_apps() {
+            continue;
+        }
         tools.push(Tool {
             id: stable_id(ToolKind::Binary.as_str(), &path.to_string_lossy()),
             name,
@@ -297,6 +319,9 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         }
     }
     for (_dir, path) in desktop_list {
+        if !opts.index_local_apps() {
+            continue;
+        }
         if let Some(tool) = tool_from_desktop(&path, &opts.roots, &last_seen) {
             claimed_files.insert(path);
             tools.push(tool);
@@ -313,9 +338,18 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
     for dir in repo_dirs {
         let info = dirs.get(&dir).expect("dir present");
         let origin = info.git_origin.as_deref().unwrap_or("");
-        let Some((owner, repo)) = parse_github_remote(origin) else {
+        let parsed = parse_github_remote(origin);
+        if parsed.is_none() && !opts.include_other_git {
             continue;
-        };
+        }
+        let from_github = parsed.is_some();
+        let (owner, repo) = parsed.unwrap_or_else(|| {
+            let name = dir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "repo".into());
+            (String::new(), name)
+        });
         let launch = pick_launch(info, &claimed_files);
         let (launch_command, launch_mode) = match &launch {
             Some((p, mode)) => {
@@ -331,16 +365,19 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         } else {
             repo.clone()
         };
-        let mut tags = vec!["repo".into(), "github".into()];
+        let mut tags = vec!["repo".into()];
+        if from_github {
+            tags.push("github".into());
+        }
         tags.extend(language_tags(info));
         tools.push(Tool {
             id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
             name,
             path: dir.to_string_lossy().into_owned(),
             kind: ToolKind::Repo,
-            github_owner: Some(owner),
-            github_repo: Some(repo),
-            remote_url: Some(origin.to_string()),
+            github_owner: if owner.is_empty() { None } else { Some(owner) },
+            github_repo: if repo.is_empty() { None } else { Some(repo) },
+            remote_url: if origin.is_empty() { None } else { Some(origin.to_string()) },
             description: info.description.clone(),
             icon_path: info
                 .icon_path
@@ -655,12 +692,19 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             return;
         }
         inspect_dir(path, ctx.opts, ctx.dirs);
+        let stop_children = ctx
+            .dirs
+            .get(path)
+            .is_some_and(|d| d.has_git);
         let rd = match fs::read_dir(path) {
             Ok(rd) => rd,
             Err(_) => return,
         };
         for ent in rd.flatten() {
             let child = ent.path();
+            if stop_children && child.is_dir() {
+                continue;
+            }
             if child.is_dir() && !should_descend(path, &child, ctx.root, ctx.allowed) {
                 continue;
             }
@@ -734,8 +778,11 @@ pub fn is_excluded_path(path: &Path) -> bool {
 fn inspect_dir(path: &Path, opts: &ScanOptions, dirs: &mut HashMap<PathBuf, DirInfo>) {
     let info = dirs.entry(path.to_path_buf()).or_default();
     let git = path.join(".git");
-    if git.exists() && info.git_origin.is_none() {
-        info.git_origin = read_origin_from_git_dir(path);
+    if git.exists() {
+        info.has_git = true;
+        if info.git_origin.is_none() {
+            info.git_origin = read_origin_from_git_dir(path);
+        }
     }
     for name in [
         "README.md",
@@ -1401,6 +1448,61 @@ mod tests {
             tools.iter().all(|t| !t.path.contains("Pictures")),
             "must not index Pictures"
         );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn github_only_scan_tracks_git_and_skips_other_local() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-ghonly-{nanos}"));
+        fs::create_dir_all(home.join("Projects").join("hello").join(".git")).unwrap();
+        fs::write(
+            home.join("Projects")
+                .join("hello")
+                .join(".git")
+                .join("config"),
+            "[remote \"origin\"]\n\turl = https://github.com/acme/hello.git\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join("Projects").join("gitlab").join(".git")).unwrap();
+        fs::write(
+            home.join("Projects")
+                .join("gitlab")
+                .join(".git")
+                .join("config"),
+            "[remote \"origin\"]\n\turl = https://gitlab.com/acme/other.git\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join("Downloads")).unwrap();
+        fs::write(home.join("Downloads").join("Bare.AppImage"), b"stub").unwrap();
+        let gh_only = scan(&ScanOptions {
+            roots: vec![home.join("Projects"), home.join("Downloads")],
+            ..ScanOptions::default()
+        });
+        assert!(
+            gh_only.iter().any(|t| t.github_repo.as_deref() == Some("hello")),
+            "expected GitHub .git clone, got {gh_only:?}"
+        );
+        assert!(
+            gh_only.iter().all(|t| t.github_repo.as_deref() != Some("other")),
+            "gitlab origin must be skipped by default"
+        );
+        assert!(
+            gh_only.iter().all(|t| t.kind != ToolKind::Appimage),
+            "bare AppImage must be skipped when GitHub-only"
+        );
+        let with_extras = scan(&ScanOptions {
+            roots: vec![home.join("Projects"), home.join("Downloads")],
+            include_other_git: true,
+            include_local_apps: true,
+            github_only: true,
+            ..ScanOptions::default()
+        });
+        assert!(with_extras.iter().any(|t| t.path.contains("gitlab")));
+        assert!(with_extras.iter().any(|t| t.kind == ToolKind::Appimage));
         let _ = fs::remove_dir_all(&home);
     }
 
