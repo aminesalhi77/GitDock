@@ -23,6 +23,16 @@ export type Tool = {
   intent?: string;
   caveat?: string | null;
   citations?: Citation[];
+  role?: string;
+  framework?: string | null;
+  entry_path?: string | null;
+  plan_status?: string;
+  host_needs?: HostNeed[];
+};
+
+export type HostNeed = {
+  name: string;
+  found: boolean;
 };
 
 export type Citation = {

@@ -11,6 +11,7 @@ pub mod launch;
 pub mod paths;
 pub mod plan;
 pub mod platform;
+pub mod run_plan;
 pub mod scan;
 pub mod service;
 pub mod store;
@@ -27,5 +28,6 @@ pub use scan::{scan, ScanOptions};
 pub use service::{AppState, ScanStatus};
 pub use store::{ScanRecord, Store, SCHEMA_VERSION};
 pub use tool::{
-    detect_runtime, mark_duplicates, Citation, LaunchMode, RunIntent, Runtime, Tool, ToolKind,
+    detect_runtime, mark_duplicates, Citation, HostNeed, LaunchMode, RunIntent, Runtime, Tool,
+    ToolKind,
 };

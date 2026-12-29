@@ -164,6 +164,25 @@ pub struct Tool {
     /// Read-only evidence for the run plan (paths + notes). Never includes file contents.
     #[serde(default)]
     pub citations: Vec<Citation>,
+    /// `cli` | `gui` | `game` | `web` | `library` | `docs`
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub framework: Option<String>,
+    #[serde(default)]
+    pub entry_path: Option<String>,
+    /// `ready` | `missing-runtime` | `inspect`
+    #[serde(default)]
+    pub plan_status: String,
+    #[serde(default)]
+    pub host_needs: Vec<HostNeed>,
+}
+
+/// Host tool required by the run plan (PATH / Flatpak presence only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct HostNeed {
+    pub name: String,
+    pub found: bool,
 }
 
 /// Deterministic evidence that produced a run plan. No file bodies.
@@ -206,6 +225,11 @@ impl Default for Tool {
             intent: RunIntent::Unknown,
             caveat: None,
             citations: Vec::new(),
+            role: String::new(),
+            framework: None,
+            entry_path: None,
+            plan_status: String::new(),
+            host_needs: Vec::new(),
         }
     }
 }

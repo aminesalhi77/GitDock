@@ -42,6 +42,11 @@ impl LaunchPlan {
         });
         self
     }
+
+    pub fn with_caveat(mut self, caveat: impl Into<String>) -> Self {
+        self.caveat = Some(caveat.into());
+        self
+    }
 }
 
 /// Facts gathered by the read-only scanner (root + bounded nested probe).
@@ -57,21 +62,27 @@ pub struct RepoFacts {
     pub npm_bin: Option<String>,
     pub py_scripts: Vec<String>,
     pub has_go: bool,
+    pub go_cmd: Option<String>,
     pub has_main_py: bool,
     pub has_readme: bool,
+    pub node_modules: bool,
+    pub npm_framework: Option<String>,
+    pub npm_dir: Option<PathBuf>,
+    pub has_docker: bool,
+    pub has_makefile: bool,
 }
 
 pub fn plan_manifest(facts: &RepoFacts, host: &HostProfile) -> LaunchPlan {
     if let Some(plan) = plan_godot(facts, host) {
         return plan;
     }
+    if let Some(plan) = plan_go(facts, host) {
+        return plan;
+    }
     if let Some(plan) = plan_cargo(facts, host) {
         return plan;
     }
     if let Some(plan) = plan_node(facts, host) {
-        return plan;
-    }
-    if let Some(plan) = plan_go(facts, host) {
         return plan;
     }
     if let Some(plan) = plan_python(facts, host) {
@@ -174,10 +185,13 @@ fn plan_node(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
                     .cite("manifest", Some("package.json".into()), "scripts.start"),
             );
         }
-        return Some(
+        let mut plan =
             LaunchPlan::launch("npm start".into(), LaunchMode::Terminal, RunIntent::DevServer)
-                .cite("manifest", Some("package.json".into()), "scripts.start"),
-        );
+                .cite("manifest", Some("package.json".into()), "scripts.start");
+        if !facts.node_modules {
+            plan = plan.with_caveat("Run npm install first");
+        }
+        return Some(plan);
     }
     if facts.npm_dev {
         if !host.npm && !host.pnpm && !host.bun {
@@ -196,10 +210,12 @@ fn plan_node(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
         } else {
             "bun run dev"
         };
-        return Some(
-            LaunchPlan::launch(cmd.into(), LaunchMode::Terminal, RunIntent::DevServer)
-                .cite("manifest", Some("package.json".into()), "scripts.dev"),
-        );
+        let mut plan = LaunchPlan::launch(cmd.into(), LaunchMode::Terminal, RunIntent::DevServer)
+            .cite("manifest", Some("package.json".into()), "scripts.dev");
+        if !facts.node_modules {
+            plan = plan.with_caveat("Run npm install first");
+        }
+        return Some(plan);
     }
     None
 }
@@ -208,15 +224,28 @@ fn plan_go(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
     if !facts.has_go {
         return None;
     }
+    let (target, cite_path, note) = if let Some(cmd) = facts.go_cmd.as_deref().filter(|s| !s.is_empty()) {
+        (
+            format!("./{cmd}"),
+            format!("{cmd}/main.go"),
+            format!("Go cmd {cmd}"),
+        )
+    } else {
+        (".".into(), "go.mod".into(), "Go module".into())
+    };
     if !host.go {
         return Some(
             LaunchPlan::inspect(RunIntent::Cli, "Go project — install Go to run")
-                .cite("manifest", Some("go.mod".into()), "Go module"),
+                .cite("manifest", Some(cite_path), note),
         );
     }
     Some(
-        LaunchPlan::launch("go run .".into(), LaunchMode::Terminal, RunIntent::Cli)
-            .cite("manifest", Some("go.mod".into()), "Go module"),
+        LaunchPlan::launch(
+            format!("go run {target}"),
+            LaunchMode::Terminal,
+            RunIntent::Cli,
+        )
+        .cite("manifest", Some(cite_path), note),
     )
 }
 
@@ -423,5 +452,42 @@ mod tests {
     fn parse_py_scripts() {
         let s = parse_pyproject_scripts("[project]\nname=\"x\"\n[project.scripts]\nchop = \"pkg:main\"\nfoo = \"pkg:foo\"\n[tool.setuptools]\n");
         assert_eq!(s, vec!["chop".to_string(), "foo".to_string()]);
+    }
+
+    #[test]
+    fn go_cmd_package_runs_subdir() {
+        let mut f = facts();
+        f.has_go = true;
+        f.go_cmd = Some("cmd/nuclei".into());
+        let mut host = HostProfile::empty();
+        host.go = true;
+        let p = plan_manifest(&f, &host);
+        assert_eq!(p.intent, RunIntent::Cli);
+        assert_eq!(p.command, "go run ./cmd/nuclei");
+    }
+
+    #[test]
+    fn go_without_runtime_inspects() {
+        let mut f = facts();
+        f.has_go = true;
+        f.go_cmd = Some("cmd/ffuf".into());
+        let p = plan_manifest(&f, &HostProfile::empty());
+        assert!(p.command.is_empty());
+        assert_eq!(p.intent, RunIntent::Cli);
+        assert!(p.caveat.as_deref().unwrap_or("").contains("install Go"));
+    }
+
+    #[test]
+    fn npm_dev_without_node_modules_keeps_command() {
+        let mut f = facts();
+        f.npm_dev = true;
+        f.node_modules = false;
+        let mut host = HostProfile::empty();
+        host.npm = true;
+        host.node = true;
+        let p = plan_manifest(&f, &host);
+        assert_eq!(p.command, "npm run dev");
+        assert_eq!(p.intent, RunIntent::DevServer);
+        assert_eq!(p.caveat.as_deref(), Some("Run npm install first"));
     }
 }

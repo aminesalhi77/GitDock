@@ -393,6 +393,13 @@ mod tests {
         let mut t = sample("hello");
         t.favorite = true;
         t.caveat = Some("ok".into());
+        t.plan_status = "ready".into();
+        t.role = "cli".into();
+        t.entry_path = Some("Cargo.toml".into());
+        t.host_needs = vec![crate::tool::HostNeed {
+            name: "Cargo".into(),
+            found: true,
+        }];
         idx.tools.push(t);
         idx.last_scan = Some("2024-01-01T00:00:00Z".into());
         store.replace_index(&idx).unwrap();
@@ -405,6 +412,12 @@ mod tests {
         assert_eq!(got.citations.len(), 1);
         assert_eq!(got.citations[0].note, "Cargo package");
         assert_eq!(loaded.last_scan.as_deref(), Some("2024-01-01T00:00:00Z"));
+        assert_eq!(got.plan_status, "ready");
+        assert_eq!(got.role, "cli");
+        assert_eq!(got.entry_path.as_deref(), Some("Cargo.toml"));
+        assert_eq!(got.host_needs.len(), 1);
+        assert_eq!(got.host_needs[0].name, "Cargo");
+        assert!(got.host_needs[0].found);
     }
 
     #[test]

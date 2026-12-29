@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Box,
+  Circle,
   Compass,
+  Copy,
+  FileText,
   Folder,
   Github,
   Grid3x3,
@@ -16,6 +18,7 @@ import {
   Sun,
   Terminal,
   AppWindow,
+  Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
-import { canLaunch, cleanDesc } from "@/lib/text";
+import { actionPreview, canLaunch, cleanDesc, planStatus, statusLabel } from "@/lib/text";
 import { applyAccent, applyTheme, cycleTheme, persistView, readAccent, readTheme, readView } from "@/lib/theme";
 import { ACCENTS, RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -32,17 +35,18 @@ import { cn } from "@/lib/utils";
 const BUILD = "0.2.0";
 
 type Pane = "grid" | "discover" | "settings";
-type Filter = "all" | "favorites" | "cli" | "gui" | "appimages" | "repos" | "needs-update" | "untrusted";
+type Filter = "all" | "ready" | "cli" | "gui" | "repos" | "needs-setup" | "docs" | "untrusted" | "favorites";
 
 const FILTERS: { id: Filter; label: string; icon: typeof Grid3x3 }[] = [
   { id: "all", label: "All", icon: Grid3x3 },
-  { id: "favorites", label: "Favorites", icon: Star },
+  { id: "ready", label: "Ready", icon: Circle },
   { id: "cli", label: "CLI", icon: Terminal },
   { id: "gui", label: "GUI", icon: AppWindow },
-  { id: "appimages", label: "AppImages", icon: Box },
   { id: "repos", label: "Repos", icon: Github },
-  { id: "needs-update", label: "Needs Update", icon: RefreshCw },
+  { id: "needs-setup", label: "Needs Setup", icon: Wrench },
+  { id: "docs", label: "Docs", icon: FileText },
   { id: "untrusted", label: "Untrusted", icon: Shield },
+  { id: "favorites", label: "Favorites", icon: Star },
 ];
 
 function runtimeLabel(tool: Tool) {
@@ -199,13 +203,14 @@ export default function App() {
     const list = allTools;
     return {
       all: list.length,
-      favorites: list.filter((t) => t.favorite).length,
-      cli: list.filter((t) => t.launch_mode === "terminal").length,
-      gui: list.filter((t) => t.launch_mode === "gui").length,
-      appimages: list.filter((t) => t.kind === "appimage").length,
+      ready: list.filter((t) => planStatus(t) === "ready").length,
+      cli: list.filter((t) => t.role === "cli" || (!t.role && t.launch_mode === "terminal")).length,
+      gui: list.filter((t) => t.role === "gui" || t.role === "game" || (!t.role && t.launch_mode === "gui" && t.intent !== "docs-only")).length,
       repos: list.filter((t) => t.kind === "repo").length,
-      "needs-update": list.filter((t) => (t.tags || []).includes("needs-update")).length,
+      "needs-setup": list.filter((t) => planStatus(t) === "missing-runtime").length,
+      docs: list.filter((t) => t.role === "docs" || t.intent === "docs-only" || (t.tags || []).includes("docs-only")).length,
       untrusted: list.filter((t) => !t.trusted).length,
+      favorites: list.filter((t) => t.favorite).length,
     } as Record<string, number>;
   }, [allTools]);
 
@@ -403,7 +408,7 @@ export default function App() {
             <Input
               ref={searchRef}
               className="pl-8"
-              placeholder={pane === "discover" ? "Search GitHub repositories" : "Search tools"}
+              placeholder={pane === "discover" ? "Search GitHub repositories" : "Search name, owner, runtime, description"}
               value={pane === "discover" ? discoverQ : query}
               onChange={(e) => (pane === "discover" ? setDiscoverQ(e.target.value) : setQuery(e.target.value))}
             />
@@ -470,8 +475,12 @@ export default function App() {
                     >
                       <ToolIcon tool={tool} size="36px" />
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium">{tool.name}</div>
-                        <div className="truncate text-xs text-[var(--muted)]">{tool.path}</div>
+                        <div className="flex items-center gap-2">
+                          <div className="font-medium">{tool.name}</div>
+                          <RuntimePill tool={tool} />
+                        </div>
+                        <div className="truncate text-xs text-[var(--muted)]">{tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}</div>
+                        <div className="truncate font-mono text-[11px] text-[var(--muted)]">{actionPreview(tool)}</div>
                       </div>
                       <Button size="sm" onClick={(e) => { e.stopPropagation(); tryLaunch(tool); }}>
                         {canLaunch(tool) ? "Launch" : "Inspect"}
@@ -482,13 +491,14 @@ export default function App() {
               ) : (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
                   {tools.map((tool, i) => {
-                    const blurb = cleanDesc(tool.description);
-                    const docs = (tool.tags || []).includes("docs-only") || tool.intent === "docs-only";
+                    const blurb = cleanDesc(tool.description) || actionPreview(tool);
+                    const st = planStatus(tool);
                     return (
                       <article
                         key={tool.id}
                         style={{ ["--stagger" as string]: i }}
-                        className={cn("rise-in flex min-h-[176px] cursor-pointer flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform hover:-translate-y-[3px]", selected?.id === tool.id && "border-[var(--accent)]")}
+                        title="Click for details · double-click to launch"
+                        className={cn("rise-in flex min-h-[196px] cursor-pointer flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform hover:-translate-y-[3px]", selected?.id === tool.id && "border-[var(--accent)]")}
                         onClick={() => setSelected(tool)}
                         onDoubleClick={() => tryLaunch(tool)}
                         onContextMenu={(e) => {
@@ -497,18 +507,42 @@ export default function App() {
                           setMenu({ x: e.clientX, y: e.clientY, tool });
                         }}
                       >
-                        <ToolIcon tool={tool} />
-                        <div className="font-medium">{tool.name}</div>
+                        <div className="flex items-start justify-between gap-2">
+                          <ToolIcon tool={tool} />
+                          <RuntimePill tool={tool} />
+                        </div>
+                        <div className="font-medium leading-tight">{tool.name}</div>
                         <div className="text-xs text-[var(--muted)]">
                           {tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}
                         </div>
-                        {blurb ? <div className="text-sm leading-snug text-[var(--text)]">{blurb}</div> : null}
-                        <div className="mt-auto flex flex-wrap gap-1">
-                          <Badge>{tool.kind}</Badge>
-                          <Badge>{runtimeLabel(tool)}</Badge>
-                          {docs ? <Badge>docs-only</Badge> : null}
-                          {!tool.trusted ? <Badge className="border-[var(--danger)] text-[var(--danger)]">untrusted</Badge> : null}
-                          {tool.favorite ? <span className="text-[var(--accent)]">★</span> : null}
+                        <div className="text-sm leading-snug text-[var(--text)]">{blurb}</div>
+                        <div className="mt-auto flex items-center gap-2">
+                          <div className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--muted)]">{actionPreview(tool)}</div>
+                          <button
+                            type="button"
+                            className={cn("text-sm", tool.favorite ? "text-[var(--accent)]" : "text-[var(--muted)]")}
+                            title="Favorite"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await ipc.setFavorite(tool.id);
+                              await loadTools();
+                            }}
+                          >
+                            ★
+                          </button>
+                          <button
+                            type="button"
+                            className={cn("text-[11px]", tool.trusted ? "text-[var(--ok)]" : "text-[var(--danger)]")}
+                            title={tool.trusted ? "Trusted" : "Untrusted"}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await ipc.setTrusted(tool.id, !tool.trusted);
+                              await loadTools();
+                            }}
+                          >
+                            {tool.trusted ? "Trust" : "Untrusted"}
+                          </button>
+                          <span className="sr-only">{statusLabel(st)}</span>
                         </div>
                       </article>
                     );
@@ -705,6 +739,17 @@ export default function App() {
   );
 }
 
+function RuntimePill({ tool }: { tool: Tool }) {
+  const st = planStatus(tool);
+  const color = st === "ready" ? "bg-[var(--ok)]" : st === "missing-runtime" ? "bg-[var(--accent)]" : "bg-[var(--muted)]";
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+      <span className={cn("h-2 w-2 rounded-full", color)} title={statusLabel(st)} />
+      {runtimeLabel(tool)}
+    </span>
+  );
+}
+
 function Empty({ status, scanning, githubOnly, onSettings, onRescan }: { status: ScanStatus; scanning: boolean; githubOnly: boolean; onSettings: () => void; onRescan: () => void }) {
   return (
     <div className="mx-auto max-w-lg py-16 text-center">
@@ -749,8 +794,10 @@ function Detail({
   onGithub: () => void;
   onEditor: () => void;
 }) {
-  const blurb = cleanDesc(tool.description, 360);
+  const blurb = cleanDesc(tool.description, 360) || actionPreview(tool);
   const docs = (tool.tags || []).includes("docs-only") || tool.intent === "docs-only";
+  const st = planStatus(tool);
+  const stack = [runtimeLabel(tool), tool.framework, tool.role].filter(Boolean).join(" · ");
   return (
     <div>
       <div className="mb-4 flex gap-2">
@@ -760,9 +807,24 @@ function Detail({
       <ToolIcon tool={tool} size="64px" />
       <h2 className="mt-3 text-xl font-semibold">{tool.name}</h2>
       <div className="break-all text-xs text-[var(--muted)]">{tool.path}</div>
-      {docs ? <Badge className="mt-2">docs-only</Badge> : null}
-      {blurb ? <p className="mt-3 text-sm leading-relaxed">{blurb}</p> : null}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <RuntimePill tool={tool} />
+        <Badge>{statusLabel(st)}</Badge>
+        {docs ? <Badge>docs-only</Badge> : null}
+        {!tool.trusted ? <Badge className="border-[var(--danger)] text-[var(--danger)]">untrusted</Badge> : null}
+      </div>
+      <p className="mt-3 text-sm leading-relaxed">{blurb}</p>
+      {stack ? <p className="mt-2 text-xs text-[var(--muted)]">Stack · {stack}</p> : null}
+      {tool.entry_path ? <p className="mt-1 font-mono text-xs text-[var(--muted)]">Entry · {tool.entry_path}</p> : null}
+      {tool.launch_command ? <p className="mt-1 font-mono text-xs text-[var(--muted)]">Run · {tool.launch_command}</p> : null}
       {tool.caveat ? <p className="mt-2 text-sm text-[var(--muted)]">{tool.caveat}</p> : null}
+      {tool.host_needs?.length ? (
+        <ul className="mt-3 text-xs text-[var(--muted)]">
+          {tool.host_needs.map((n) => (
+            <li key={n.name}>{n.found ? "●" : "○"} {n.name}{n.found ? "" : " missing"}</li>
+          ))}
+        </ul>
+      ) : null}
       {tool.citations?.length ? (
         <ul className="mt-3 list-disc pl-4 text-xs text-[var(--muted)]">
           {tool.citations.map((c, i) => (
@@ -771,6 +833,19 @@ function Detail({
         </ul>
       ) : null}
       <div className="mt-4 flex flex-col gap-2">
+        <Button
+          variant="ghost"
+          onClick={async () => {
+            const text = tool.launch_command || tool.path;
+            try {
+              await navigator.clipboard.writeText(text);
+            } catch {
+              /* ignore */
+            }
+          }}
+        >
+          <Copy className="h-4 w-4" /> Copy command
+        </Button>
         <Button variant="ghost" onClick={onPin}>Pin to desktop</Button>
         <Button variant="ghost" onClick={onFav}><Star className="h-4 w-4" /> Favorite</Button>
         <Button variant="ghost" onClick={onFolder}><Folder className="h-4 w-4" /> Open folder</Button>
