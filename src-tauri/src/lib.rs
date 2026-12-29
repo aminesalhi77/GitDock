@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::thread;
 
 use gitdock_core::config::AppConfig;
 use gitdock_core::service::AppState;
@@ -116,10 +115,7 @@ fn b64(bytes: &[u8]) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let state = Arc::new(AppState::load());
-    {
-        let st = Arc::clone(&state);
-        thread::spawn(move || st.scan_blocking());
-    }
+    state.start_scan();
     tauri::Builder::default()
         .manage(state)
         .invoke_handler(tauri::generate_handler![

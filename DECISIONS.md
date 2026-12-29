@@ -30,6 +30,12 @@ Hidden directories under `$HOME` are skipped so `.cache`, `.npm`, `.rustup` do n
 
 AppImages (Linux) get `chmod +x` then a direct spawn. Missing FUSE is reported. macOS GUI `.app` uses `open -a`. Windows CLI uses `wt` / `powershell` / `cmd`.
 
+## Theme and first scan (Phase 12)
+
+`AppConfig.theme` defaults to `system` (follows `prefers-color-scheme` until the user toggles). An explicit light/dark choice is stored in `config.json` and `localStorage` (`gitdock.theme`). Dark tokens use warm charcoal (`#14110e`), not `#000000`. Burnt-orange is reserved for primary actions (Rescan / Launch / Save).
+
+Tauri `run()` and `gitdock serve` call `AppState::start_scan()` after load. `begin_scan` marks status `scanning` on the caller thread so the UI never observes a stale idle while the worker starts. A cached `index.json` is shown immediately; a first-open empty grid still lists scan roots and offers Configure roots / Rescan. IPC and scan failures surface in the UI banner.
+
 ## Identity
 
 Authors are “GitDock Contributors”. No Arena AI attribution anywhere.

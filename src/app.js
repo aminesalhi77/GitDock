@@ -10,12 +10,14 @@ const ICONS = {
   shield: '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V6l8-3z"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>',
   sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.2" y1="4.2" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.8" y2="19.8"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.2" y1="19.8" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.8" y2="4.2"/></svg>',
+  moon: '<svg viewBox="0 0 24 24"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   x: '<svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>',
   play: '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
 };
 
 const PALETTE = ["#c45c26", "#8c4a2f", "#b0892e", "#3f6f5a", "#3d5a73", "#6b4c7a", "#a34b1f", "#5c6b4a"];
+const THEME_KEY = "gitdock.theme";
 
 const state = {
   tools: [],
@@ -23,7 +25,8 @@ const state = {
   query: "",
   selected: null,
   pendingLaunch: null,
-  config: { include_unknown_executables: false, github_metadata: false, theme: "system" },
+  lastStatus: null,
+  config: { include_unknown_executables: false, github_metadata: false, theme: "system", scan_roots: [] },
 };
 
 function mountIcons(root = document) {
@@ -33,11 +36,50 @@ function mountIcons(root = document) {
   });
 }
 
+function readStoredTheme() {
+  try {
+    const t = localStorage.getItem(THEME_KEY);
+    if (t === "light" || t === "dark" || t === "system") return t;
+  } catch {
+    /* private mode */
+  }
+  return null;
+}
+
+function writeStoredTheme(theme) {
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    /* private mode */
+  }
+}
+
+function resolvedDark(theme) {
+  const mode = theme || "system";
+  return (
+    mode === "dark" ||
+    (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+  );
+}
+
 function applyTheme(theme) {
-  const dark =
-    theme === "dark" ||
-    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const dark = resolvedDark(theme);
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  const ico = document.querySelector("#themeBtn .ico");
+  if (ico) {
+    ico.setAttribute("data-icon", dark ? "sun" : "moon");
+    ico.innerHTML = ICONS[dark ? "sun" : "moon"];
+  }
+  const btn = document.getElementById("themeBtn");
+  if (btn) btn.title = dark ? "Switch to light theme" : "Switch to dark theme";
+}
+
+function persistTheme(theme) {
+  state.config.theme = theme;
+  writeStoredTheme(theme);
+  invokeCmd("save_config", { config: state.config }).catch((e) => {
+    showError(`Could not save theme: ${e.message || e}`);
+  });
 }
 
 function isTauri() {
@@ -110,6 +152,21 @@ async function apiFetch(path, opts) {
   return data;
 }
 
+function showError(msg) {
+  const text = String(msg || "").trim();
+  if (!text) return;
+  const banner = document.getElementById("errorBanner");
+  const el = document.getElementById("errorText");
+  if (!banner || !el) return;
+  el.textContent = text;
+  banner.classList.remove("hidden");
+}
+
+function clearError() {
+  const banner = document.getElementById("errorBanner");
+  if (banner) banner.classList.add("hidden");
+}
+
 function hue(id) {
   let h = 0;
   for (let i = 0; i < id.length; i += 1) h = (h * 31 + id.charCodeAt(i)) >>> 0;
@@ -123,26 +180,67 @@ function initials(name) {
   return (a + b).toUpperCase();
 }
 
+function scanRoots() {
+  if (state.lastStatus && state.lastStatus.roots && state.lastStatus.roots.length) {
+    return state.lastStatus.roots;
+  }
+  if (state.config.scan_roots && state.config.scan_roots.length) {
+    return state.config.scan_roots;
+  }
+  return [];
+}
+
+function renderEmpty() {
+  const empty = document.getElementById("empty");
+  const rootsEl = document.getElementById("emptyRoots");
+  const label = document.getElementById("emptyRootsLabel");
+  const configure = document.getElementById("emptyConfigure");
+  empty.classList.remove("hidden");
+  const titles = {
+    favorites: ["No favorites", "Star a tool from the detail panel or the context menu."],
+    untrusted: ["Nothing untrusted", "Low-confidence binaries appear here when unknown executables are enabled."],
+    "needs-update": ["No updates", "Enable GitHub metadata in Settings to compare remote activity."],
+    cli: ["No CLI tools", "Terminal launchers show up here after a scan finds scripts or binaries."],
+    gui: ["No GUI tools", "Desktop apps and windows launchers appear here."],
+    appimages: ["No AppImages", "Drop an AppImage into Downloads or another scan root, then Rescan."],
+    repos: ["No repos", "GitHub clones under your scan roots appear here."],
+  };
+  const scanning = state.lastStatus && state.lastStatus.status === "scanning";
+  if (titles[state.filter]) {
+    document.getElementById("emptyTitle").textContent = titles[state.filter][0];
+    document.getElementById("emptyBody").textContent = titles[state.filter][1];
+    rootsEl.classList.add("hidden");
+    label.classList.add("hidden");
+    configure.classList.add("hidden");
+    return;
+  }
+  document.getElementById("emptyTitle").textContent = scanning ? "Scanning…" : "No tools yet";
+  document.getElementById("emptyBody").textContent = scanning
+    ? "GitDock is reading metadata under these folders. Nothing is executed during a scan."
+    : "GitDock looks through these folders for GitHub clones, AppImages, scripts, and desktop entries. Add another root or drop a repo into Projects, src, or Downloads, then Rescan.";
+  const roots = scanRoots();
+  rootsEl.innerHTML = "";
+  if (roots.length) {
+    roots.forEach((r) => {
+      const li = document.createElement("li");
+      li.textContent = r;
+      rootsEl.appendChild(li);
+    });
+    rootsEl.classList.remove("hidden");
+    label.classList.remove("hidden");
+  } else {
+    rootsEl.classList.add("hidden");
+    label.classList.add("hidden");
+  }
+  configure.classList.remove("hidden");
+}
+
 function renderGrid() {
   const grid = document.getElementById("grid");
   const empty = document.getElementById("empty");
   grid.innerHTML = "";
   if (!state.tools.length) {
-    empty.classList.remove("hidden");
-    const titles = {
-      favorites: ["No favorites", "Star a tool from the detail panel or the context menu."],
-      untrusted: ["Nothing untrusted", "Low-confidence binaries appear here when unknown executables are enabled."],
-      "needs-update": ["No updates", "Enable GitHub metadata in Settings to compare remote activity."],
-    };
-    const pair = titles[state.filter] || ["No tools yet", document.getElementById("emptyBody").dataset.default || ""];
-    if (titles[state.filter]) {
-      document.getElementById("emptyTitle").textContent = pair[0];
-      document.getElementById("emptyBody").textContent = pair[1];
-    } else {
-      document.getElementById("emptyTitle").textContent = "No tools yet";
-      document.getElementById("emptyBody").textContent =
-        "GitDock looks through your home directory for GitHub clones, AppImages, scripts, and desktop entries. Click Rescan after dropping a repo into Projects, src, or Downloads.";
-    }
+    renderEmpty();
     return;
   }
   empty.classList.add("hidden");
@@ -290,7 +388,7 @@ async function tryLaunch(tool) {
       document.getElementById("modal").classList.remove("hidden");
       return;
     }
-    alert(err.message);
+    showError(err.message);
   }
 }
 
@@ -302,7 +400,7 @@ async function confirmLaunch() {
     await invokeCmd("launch_tool", { id: tool.id, confirm: true });
     await loadTools();
   } catch (err) {
-    alert(err.message);
+    showError(err.message);
   }
 }
 
@@ -312,80 +410,155 @@ async function pin(tool) {
     const path = typeof r === "string" ? r : (r && r.path) || r;
     alert(`Desktop entry written to ${path}`);
   } catch (err) {
-    alert(err.message);
+    showError(err.message);
   }
 }
 
 async function favorite(tool) {
-  await invokeCmd("set_favorite", { id: tool.id });
-  await loadTools();
+  try {
+    await invokeCmd("set_favorite", { id: tool.id });
+    await loadTools();
+  } catch (err) {
+    showError(err.message);
+  }
 }
 
 async function forget(tool) {
   if (!confirm(`Forget ${tool.name}? It will be hidden from future scans.`)) return;
-  await invokeCmd("forget_tool", { id: tool.id });
-  state.selected = null;
-  await loadTools();
+  try {
+    await invokeCmd("forget_tool", { id: tool.id });
+    state.selected = null;
+    await loadTools();
+  } catch (err) {
+    showError(err.message);
+  }
 }
 
 async function loadTools() {
-  state.tools = await invokeCmd("list_tools", { q: state.query, filter: state.filter });
-  if (state.selected) {
-    state.selected = state.tools.find((t) => t.id === state.selected.id) || null;
+  try {
+    state.tools = await invokeCmd("list_tools", { q: state.query, filter: state.filter });
+    if (state.selected) {
+      state.selected = state.tools.find((t) => t.id === state.selected.id) || null;
+    }
+    renderGrid();
+    renderDetail();
+  } catch (err) {
+    showError(`Could not load tools: ${err.message || err}`);
+    state.tools = [];
+    renderGrid();
+    renderDetail();
   }
-  renderGrid();
-  renderDetail();
 }
 
 async function loadStatus() {
-  const s = await invokeCmd("get_status");
-  const dot = document.querySelector(".status .dot");
-  document.getElementById("statusText").textContent = s.message || s.status;
-  dot.className = "dot " + (s.status || "idle");
+  try {
+    const s = await invokeCmd("get_status");
+    state.lastStatus = s;
+    const dot = document.querySelector(".status .dot");
+    document.getElementById("statusText").textContent = s.message || s.status;
+    dot.className = "dot " + (s.status || "idle");
+    if (s.status === "error" || s.error) {
+      showError(s.error || s.message || "Scan failed");
+    }
+    if (!state.tools.length) renderGrid();
+    return s;
+  } catch (err) {
+    const dot = document.querySelector(".status .dot");
+    document.getElementById("statusText").textContent = "IPC error";
+    if (dot) dot.className = "dot error";
+    showError(`Could not reach GitDock: ${err.message || err}`);
+    return null;
+  }
 }
 
 async function rescan() {
-  await invokeCmd("scan_now");
-  pollUntilIdle();
+  try {
+    await invokeCmd("scan_now");
+    await pollUntilIdle();
+  } catch (err) {
+    showError(`Scan failed: ${err.message || err}`);
+  }
 }
 
 async function pollUntilIdle() {
-  for (let i = 0; i < 80; i += 1) {
-    await loadStatus();
-    const s = document.querySelector(".status .dot").className;
-    if (!s.includes("scanning")) {
+  for (let i = 0; i < 120; i += 1) {
+    const s = await loadStatus();
+    if (!s) return;
+    if (s.status !== "scanning") {
+      if (s.status !== "error" && !s.error) clearError();
       await loadTools();
       return;
     }
     await new Promise((r) => setTimeout(r, 400));
   }
+  showError("Scan is taking longer than expected. Try Rescan.");
+}
+
+function fillSettings() {
+  document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
+  document.getElementById("optGithub").checked = !!state.config.github_metadata;
+  const roots = scanRoots();
+  document.getElementById("optRoots").value = (state.config.scan_roots && state.config.scan_roots.length
+    ? state.config.scan_roots
+    : roots).join("\n");
+}
+
+function openSettings() {
+  fillSettings();
+  document.getElementById("settings").classList.remove("hidden");
+  const roots = document.getElementById("optRoots");
+  if (roots) roots.focus();
 }
 
 async function loadConfig() {
   try {
     state.config = await invokeCmd("get_config");
-    applyTheme(state.config.theme || "system");
-    document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
-    document.getElementById("optGithub").checked = !!state.config.github_metadata;
-  } catch {
-    applyTheme("system");
+    const stored = readStoredTheme();
+    const theme = stored || state.config.theme || "system";
+    state.config.theme = theme;
+    applyTheme(theme);
+    fillSettings();
+  } catch (err) {
+    showError(`Could not load settings: ${err.message || err}`);
+    applyTheme(readStoredTheme() || "system");
   }
 }
 
 async function saveConfig() {
   state.config.include_unknown_executables = document.getElementById("optUnknown").checked;
   state.config.github_metadata = document.getElementById("optGithub").checked;
-  await invokeCmd("save_config", { config: state.config });
-  document.getElementById("settings").classList.add("hidden");
-  await rescan();
+  state.config.scan_roots = document.getElementById("optRoots").value
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  try {
+    await invokeCmd("save_config", { config: state.config });
+    document.getElementById("settings").classList.add("hidden");
+    await rescan();
+  } catch (err) {
+    showError(`Could not save settings: ${err.message || err}`);
+  }
 }
 
 function toggleTheme() {
   const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
   const next = cur === "dark" ? "light" : "dark";
-  state.config.theme = next;
   applyTheme(next);
-  invokeCmd("save_config", { config: state.config }).catch(() => {});
+  persistTheme(next);
+}
+
+async function boot() {
+  applyTheme(readStoredTheme() || "system");
+  await loadConfig();
+  await loadTools();
+  const s = await loadStatus();
+  if (s && s.status === "scanning") {
+    await pollUntilIdle();
+    return;
+  }
+  if (!state.tools.length) {
+    await rescan();
+  }
 }
 
 function bind() {
@@ -404,15 +577,21 @@ function bind() {
   });
   document.getElementById("rescan").onclick = rescan;
   document.getElementById("emptyRescan").onclick = rescan;
+  document.getElementById("emptyConfigure").onclick = openSettings;
   document.getElementById("themeBtn").onclick = toggleTheme;
-  document.getElementById("settingsBtn").onclick = () => document.getElementById("settings").classList.remove("hidden");
+  document.getElementById("settingsBtn").onclick = openSettings;
   document.getElementById("settingsClose").onclick = () => document.getElementById("settings").classList.add("hidden");
   document.getElementById("settingsSave").onclick = saveConfig;
+  document.getElementById("errorDismiss").onclick = clearError;
   document.getElementById("closeDetail").onclick = () => { state.selected = null; renderDetail(); renderGrid(); };
   document.getElementById("modalCancel").onclick = () => document.getElementById("modal").classList.add("hidden");
   document.getElementById("modalOk").onclick = confirmLaunch;
   document.addEventListener("click", (ev) => {
     if (!ev.target.closest("#menu")) hideMenu();
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    const t = state.config.theme || readStoredTheme() || "system";
+    if (t === "system") applyTheme("system");
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "/" && document.activeElement !== search) {
@@ -435,9 +614,5 @@ function bind() {
 }
 
 bind();
-loadConfig().then(() => {
-  loadStatus();
-  loadTools();
-  pollUntilIdle();
-});
+boot();
 setInterval(loadStatus, 4000);

@@ -19,6 +19,10 @@ pub struct ScanStatus {
     pub status: String,
     pub message: String,
     pub found: usize,
+    #[serde(default)]
+    pub roots: Vec<String>,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 impl Default for ScanStatus {
@@ -27,6 +31,8 @@ impl Default for ScanStatus {
             status: "idle".into(),
             message: "Ready".into(),
             found: 0,
+            roots: Vec::new(),
+            error: None,
         }
     }
 }
@@ -40,16 +46,45 @@ pub struct AppState {
 
 impl AppState {
     pub fn load() -> Self {
+        let config = AppConfig::load().unwrap_or_default();
+        let index = ToolIndex::load().unwrap_or_default();
+        let found = index.tools.len();
+        let roots: Vec<String> = config
+            .scan_roots_or_default()
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let scan = if found > 0 {
+            ScanStatus {
+                status: "done".into(),
+                message: format!("Found {found} tools"),
+                found,
+                roots,
+                error: None,
+            }
+        } else {
+            ScanStatus {
+                status: "idle".into(),
+                message: "Ready".into(),
+                found: 0,
+                roots,
+                error: None,
+            }
+        };
         Self {
-            config: Mutex::new(AppConfig::load().unwrap_or_default()),
-            index: Mutex::new(ToolIndex::load().unwrap_or_default()),
-            scan: Mutex::new(ScanStatus::default()),
+            config: Mutex::new(config),
+            index: Mutex::new(index),
+            scan: Mutex::new(scan),
             scanning: Mutex::new(false),
         }
     }
 
     pub fn status(&self) -> ScanStatus {
-        self.scan.lock().unwrap().clone()
+        let mut s = self.scan.lock().unwrap().clone();
+        if s.roots.is_empty() {
+            s.roots = self.effective_roots();
+        }
+        s
     }
 
     pub fn list_tools(&self, q: &str, filter: &str) -> Vec<Tool> {
@@ -57,24 +92,50 @@ impl AppState {
         filter_tools(&idx.tools, q, filter)
     }
 
+    pub fn effective_roots(&self) -> Vec<String> {
+        self.config
+            .lock()
+            .unwrap()
+            .scan_roots_or_default()
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// Mark scanning synchronously so the UI never observes a stale "idle"/"Ready"
+    /// while the worker thread is still starting.
+    fn begin_scan(&self) -> bool {
+        let mut flag = self.scanning.lock().unwrap();
+        if *flag {
+            return false;
+        }
+        *flag = true;
+        drop(flag);
+        let roots = self.effective_roots();
+        let mut s = self.scan.lock().unwrap();
+        s.status = "scanning".into();
+        s.message = "Scanning…".into();
+        s.error = None;
+        s.roots = roots;
+        true
+    }
+
     pub fn start_scan(self: &Arc<Self>) {
+        if !self.begin_scan() {
+            return;
+        }
         let st = Arc::clone(self);
-        thread::spawn(move || st.scan_blocking());
+        thread::spawn(move || st.run_scan());
     }
 
     pub fn scan_blocking(&self) {
-        {
-            let mut flag = self.scanning.lock().unwrap();
-            if *flag {
-                return;
-            }
-            *flag = true;
+        if !self.begin_scan() {
+            return;
         }
-        {
-            let mut s = self.scan.lock().unwrap();
-            s.status = "scanning".into();
-            s.message = "Scanning…".into();
-        }
+        self.run_scan();
+    }
+
+    fn run_scan(&self) {
         let (roots, include, github_meta) = {
             let cfg = self.config.lock().unwrap();
             (
@@ -101,6 +162,7 @@ impl AppState {
                 let mut s = self.scan.lock().unwrap();
                 s.status = "error".into();
                 s.message = format!("scan save failed: {e}");
+                s.error = Some(e.to_string());
                 *self.scanning.lock().unwrap() = false;
                 return;
             }
@@ -110,6 +172,7 @@ impl AppState {
             s.status = "done".into();
             s.message = format!("Found {found} tools");
             s.found = found;
+            s.error = None;
         }
         *self.scanning.lock().unwrap() = false;
     }
@@ -306,5 +369,27 @@ mod tests {
         assert!(fuzzy_match("GitDock", "gd"));
         assert!(fuzzy_match("hello", "hello"));
         assert!(!fuzzy_match("abc", "z"));
+    }
+
+    #[test]
+    fn scan_status_includes_roots_and_error() {
+        let s = ScanStatus {
+            status: "error".into(),
+            message: "failed".into(),
+            found: 0,
+            roots: vec!["/home/me/Projects".into()],
+            error: Some("disk full".into()),
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["roots"][0], "/home/me/Projects");
+        assert_eq!(v["error"], "disk full");
+    }
+
+    #[test]
+    fn scan_status_legacy_json_fills_defaults() {
+        let s: ScanStatus =
+            serde_json::from_str(r#"{"status":"idle","message":"Ready","found":0}"#).unwrap();
+        assert!(s.roots.is_empty());
+        assert!(s.error.is_none());
     }
 }

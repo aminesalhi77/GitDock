@@ -50,10 +50,7 @@ pub fn run(cfg: AppConfig) -> Result<(), String> {
         }
     }
 
-    {
-        let st = Arc::clone(&state);
-        thread::spawn(move || st.scan_blocking());
-    }
+    state.start_scan();
 
     for incoming in listener.incoming() {
         match incoming {

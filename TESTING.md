@@ -46,6 +46,9 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Untrusted first launch shows the exact command and requires confirmation
 - [ ] Create desktop icon writes a valid `.desktop` / `.app` / `.lnk` and launches
 - [ ] Favorite, Forget, Open folder, Open README, Open GitHub from the context menu
-- [ ] Light / dark theme toggle
+- [ ] Light / dark theme toggle persists across restart (config + localStorage); first run follows OS `prefers-color-scheme`
+- [ ] First open shows cached tools or starts a scan — not a blank “Ready” grid
 - [ ] Rescan updates the grid and status chip
-- [ ] Empty states for All / Favorites / Untrusted are readable, not blank
+- [ ] Empty All lists scanned folders plus Configure roots / Rescan
+- [ ] Empty states for Favorites / Untrusted are readable, not blank
+- [ ] IPC or scan errors appear in the banner, not only the console
