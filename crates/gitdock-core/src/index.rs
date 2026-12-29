@@ -66,12 +66,13 @@ impl ToolIndex {
     }
 
     /// Upsert scanned tools by stable id. Preserves user overrides. Skips forgotten ids.
+    /// Downloaded (Discover) tools that still exist on disk are kept across scans.
     pub fn upsert_scanned(&mut self, scanned: Vec<Tool>) {
-        let forgotten: std::collections::HashSet<&str> =
-            self.forgotten.iter().map(String::as_str).collect();
+        let forgotten: std::collections::HashSet<String> =
+            self.forgotten.iter().cloned().collect();
         let mut tools = Vec::new();
         for mut tool in scanned {
-            if forgotten.contains(tool.id.as_str()) {
+            if forgotten.contains(&tool.id) {
                 continue;
             }
             if let Some(over) = self.overrides.get(&tool.id) {
@@ -79,8 +80,31 @@ impl ToolIndex {
             }
             tools.push(tool);
         }
+        let scanned_ids: std::collections::HashSet<String> =
+            tools.iter().map(|t| t.id.clone()).collect();
+        for existing in &self.tools {
+            if scanned_ids.contains(&existing.id) || forgotten.contains(&existing.id) {
+                continue;
+            }
+            if existing.tags.iter().any(|t| t == "downloaded")
+                && PathBuf::from(&existing.path).exists()
+            {
+                tools.push(existing.clone());
+            }
+        }
         self.tools = tools;
         self.last_scan = Some(now_iso8601());
+    }
+
+    pub fn insert_tool(&mut self, mut tool: Tool) {
+        if let Some(over) = self.overrides.get(&tool.id) {
+            apply_override(&mut tool, over);
+        }
+        if let Some(slot) = self.tools.iter_mut().find(|t| t.id == tool.id) {
+            *slot = tool;
+        } else {
+            self.tools.push(tool);
+        }
     }
 
     pub fn prune_missing(&mut self) {
@@ -235,6 +259,26 @@ mod tests {
         let t = idx.get("a").unwrap();
         assert_eq!(t.working_dir.as_deref(), Some("/work"));
         assert_eq!(t.env_vars.get("FOO").map(String::as_str), Some("bar"));
+    }
+
+    #[test]
+    fn downloaded_survives_rescan() {
+        let mut idx = ToolIndex {
+            version: 1,
+            ..ToolIndex::default()
+        };
+        let dir = std::env::temp_dir().join("gitdock-dl-keep");
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("kept.bin");
+        fs::write(&path, b"x").unwrap();
+        let mut t = sample("dl1", &path.to_string_lossy());
+        t.tags = vec!["downloaded".into()];
+        idx.insert_tool(t);
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        assert!(idx.get("dl1").is_some());
+        assert!(idx.get("a").is_some());
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -21,6 +21,10 @@ Covered automatically:
 - Windows PowerShell `.lnk` command and `.bat` fallback
 - Untrusted launch refused without `--confirm`; empty launch command does not exec
 - Index upsert preserves favorites; forget suppresses rescan
+- Discover filename sanitization rejects `..` and path separators
+- OS/arch asset scoring prefers AppImage (Linux), dmg (macOS), msi/exe (Windows)
+- Accent names persist in `AppConfig` JSON (`terracotta` default; unknown → terracotta)
+- Downloaded tools tagged `downloaded` survive a later scan if the file still exists
 
 ## Tauri desktop
 
@@ -65,3 +69,12 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Working directory in the detail panel is saved and used on launch
 - [ ] Light and dark themes cover palette, toasts, context menu, empty state, and detail
 - [ ] Toast appears for scan complete, favorites, and desktop icon
+- [ ] Discover is in the sidebar; opening it does not call GitHub until Search
+- [ ] Search lists name, owner, description, stars, latest tag, download count, license
+- [ ] Release assets highlight the host OS/arch; Download never auto-launches
+- [ ] Downloaded files land in the managed folder with sanitized names and show as untrusted
+- [ ] Rate-limit copy appears in the Discover banner; retry works after cancel
+- [ ] Accent swatches (terracotta / ocean / forest / amber / violet / slate / system) persist across restart
+- [ ] Primary buttons stay readable in light and dark for every accent
+- [ ] Optional GitHub token field is a password input and is not printed in toasts
+- [ ] `prefers-reduced-motion` stops the status-dot pulse

@@ -1,12 +1,18 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::AppConfig;
+use crate::config::{normalize_accent, AppConfig};
 use crate::desktop::create_desktop_icon;
+use crate::discover::{
+    download_asset, fetch_checksum_hex, find_checksum_url, list_release_assets, search_repos,
+    tool_from_download, DiscoverRelease, DiscoverRepo, DownloadProgress,
+};
 use crate::error::{Error, Result};
 use crate::github::fetch_repo_meta;
 use crate::index::ToolIndex;
@@ -14,7 +20,10 @@ use crate::launch::{
     launch, open_folder, open_in_editor, open_readme_or_github, open_url, repo_has_remote_updates,
 };
 use crate::scan::{scan, ScanOptions};
+use crate::time::now_unix;
 use crate::tool::{mark_duplicates, LaunchMode, Tool, ToolKind};
+
+const DISCOVER_CACHE_SECS: u64 = 180;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanStatus {
@@ -39,11 +48,21 @@ impl Default for ScanStatus {
     }
 }
 
+struct CacheEntry<T> {
+    at: u64,
+    value: T,
+}
+
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub index: Mutex<ToolIndex>,
     scan: Mutex<ScanStatus>,
     scanning: Mutex<bool>,
+    search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
+    release_cache: Mutex<HashMap<String, CacheEntry<DiscoverRelease>>>,
+    download: Mutex<DownloadProgress>,
+    download_busy: Mutex<bool>,
+    download_cancel: Mutex<Arc<AtomicBool>>,
 }
 
 impl AppState {
@@ -78,6 +97,20 @@ impl AppState {
             index: Mutex::new(index),
             scan: Mutex::new(scan),
             scanning: Mutex::new(false),
+            search_cache: Mutex::new(HashMap::new()),
+            release_cache: Mutex::new(HashMap::new()),
+            download: Mutex::new(DownloadProgress::default()),
+            download_busy: Mutex::new(false),
+            download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+        }
+    }
+
+    fn github_token(&self) -> Option<String> {
+        let t = self.config.lock().unwrap().github_token.trim().to_string();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t)
         }
     }
 
@@ -314,8 +347,154 @@ impl AppState {
 
     pub fn put_config(&self, incoming: AppConfig) -> Result<()> {
         let mut cfg = self.config.lock().unwrap();
-        *cfg = incoming;
+        let mut next = incoming;
+        next.accent = normalize_accent(&next.accent);
+        *cfg = next;
         cfg.save()
+    }
+
+    pub fn discover_search(&self, q: &str, category: &str) -> Result<Vec<DiscoverRepo>> {
+        let cat = match category {
+            "cli" | "appimages" | "utilities" => category,
+            _ => "all",
+        };
+        let key = format!("{cat}\0{}", q.trim().to_ascii_lowercase());
+        {
+            let cache = self.search_cache.lock().unwrap();
+            if let Some(hit) = cache.get(&key) {
+                if now_unix().saturating_sub(hit.at) < DISCOVER_CACHE_SECS {
+                    return Ok(hit.value.clone());
+                }
+            }
+        }
+        let token = self.github_token();
+        let mut repos = search_repos(q, cat, token.as_deref())?;
+        for rec in &mut repos {
+            if let Ok(rel) = self.discover_assets(&rec.owner, &rec.repo) {
+                rec.latest_tag = Some(rel.tag.clone());
+                rec.latest_downloads = rel.assets.iter().map(|a| a.download_count).sum();
+            }
+        }
+        self.search_cache.lock().unwrap().insert(
+            key,
+            CacheEntry {
+                at: now_unix(),
+                value: repos.clone(),
+            },
+        );
+        Ok(repos)
+    }
+
+    pub fn discover_assets(&self, owner: &str, repo: &str) -> Result<DiscoverRelease> {
+        let key = format!("{owner}/{repo}").to_ascii_lowercase();
+        {
+            let cache = self.release_cache.lock().unwrap();
+            if let Some(hit) = cache.get(&key) {
+                if now_unix().saturating_sub(hit.at) < DISCOVER_CACHE_SECS {
+                    return Ok(hit.value.clone());
+                }
+            }
+        }
+        let token = self.github_token();
+        let rel = list_release_assets(owner, repo, token.as_deref())?;
+        self.release_cache.lock().unwrap().insert(
+            key,
+            CacheEntry {
+                at: now_unix(),
+                value: rel.clone(),
+            },
+        );
+        Ok(rel)
+    }
+
+    pub fn download_progress(&self) -> DownloadProgress {
+        self.download.lock().unwrap().clone()
+    }
+
+    pub fn cancel_download(&self) {
+        self.download_cancel.lock().unwrap().store(true, Ordering::SeqCst);
+        let mut p = self.download.lock().unwrap();
+        if p.status == "downloading" || p.status == "verifying" || p.status == "extracting" {
+            p.status = "cancelled".into();
+            p.message = "Download cancelled".into();
+        }
+    }
+
+    pub fn start_download(
+        self: &Arc<Self>,
+        url: String,
+        filename: String,
+        owner: String,
+        repo: String,
+        description: Option<String>,
+        extract: bool,
+    ) -> Result<()> {
+        {
+            let mut busy = self.download_busy.lock().unwrap();
+            if *busy {
+                return Err(Error::new("a download is already in progress"));
+            }
+            *busy = true;
+        }
+        let cancel = {
+            let mut slot = self.download_cancel.lock().unwrap();
+            *slot = Arc::new(AtomicBool::new(false));
+            Arc::clone(&slot)
+        };
+        *self.download.lock().unwrap() = DownloadProgress {
+            status: "queued".into(),
+            bytes: 0,
+            total: 0,
+            message: "Starting download".into(),
+            path: None,
+        };
+        let dest_dir = self.config.lock().unwrap().download_dir_or_default();
+        let token = self.github_token();
+        let st = Arc::clone(self);
+        thread::spawn(move || {
+            let checksum = st
+                .discover_assets(&owner, &repo)
+                .ok()
+                .and_then(|rel| {
+                    let url = find_checksum_url(&rel.assets, &filename)?;
+                    fetch_checksum_hex(&url, &filename, token.as_deref())
+                });
+            let result = download_asset(
+                &url,
+                &filename,
+                &dest_dir,
+                token.as_deref(),
+                checksum.as_deref(),
+                extract,
+                &cancel,
+                |p| {
+                    *st.download.lock().unwrap() = p.clone();
+                },
+            );
+            match result {
+                Ok(path) => {
+                    let tool = tool_from_download(&path, &owner, &repo, description);
+                    {
+                        let mut idx = st.index.lock().unwrap();
+                        idx.insert_tool(tool);
+                        let _ = idx.save();
+                    }
+                    let mut p = st.download.lock().unwrap();
+                    p.status = "done".into();
+                    p.message = "Indexed as untrusted. GitDock never auto-launches downloads.".into();
+                    p.path = Some(path.to_string_lossy().into_owned());
+                }
+                Err(e) => {
+                    let mut p = st.download.lock().unwrap();
+                    if p.status != "cancelled" {
+                        p.status = "error".into();
+                        p.message = e.message().to_string();
+                    }
+                }
+            }
+            *st.download_busy.lock().unwrap() = false;
+        });
+        Ok(())
     }
 
     pub fn icon_bytes(&self, id: &str) -> Result<(Vec<u8>, &'static str)> {

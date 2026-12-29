@@ -16,14 +16,44 @@ pub struct AppConfig {
     pub github_metadata: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_accent")]
+    pub accent: String,
     #[serde(default)]
     pub watch: bool,
     #[serde(default = "default_bind")]
     pub bind: String,
+    #[serde(default)]
+    pub download_dir: Option<PathBuf>,
+    /// Optional GitHub token for Discover. Stored in config.json only; never logged.
+    #[serde(default)]
+    pub github_token: String,
 }
 
 fn default_theme() -> String {
     "system".into()
+}
+
+fn default_accent() -> String {
+    "terracotta".into()
+}
+
+pub const ACCENT_PRESETS: &[&str] = &[
+    "terracotta",
+    "ocean",
+    "forest",
+    "amber",
+    "violet",
+    "slate",
+    "system",
+];
+
+pub fn normalize_accent(raw: &str) -> String {
+    let s = raw.trim().to_ascii_lowercase();
+    if ACCENT_PRESETS.contains(&s.as_str()) {
+        s
+    } else {
+        "terracotta".into()
+    }
 }
 
 fn default_bind() -> String {
@@ -37,8 +67,11 @@ impl Default for AppConfig {
             include_unknown_executables: false,
             github_metadata: false,
             theme: default_theme(),
+            accent: default_accent(),
             watch: false,
             bind: default_bind(),
+            download_dir: None,
+            github_token: String::new(),
         }
     }
 }
@@ -71,5 +104,34 @@ impl AppConfig {
         } else {
             self.scan_roots.clone()
         }
+    }
+
+    pub fn download_dir_or_default(&self) -> PathBuf {
+        self.download_dir
+            .clone()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(crate::paths::default_download_dir)
+    }
+
+    pub fn accent_or_default(&self) -> String {
+        normalize_accent(&self.accent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accent_persists_round_trip() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.accent, "terracotta");
+        cfg.accent = normalize_accent("Violet");
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.accent, "violet");
+        assert_eq!(normalize_accent("nope"), "terracotta");
+        assert_eq!(normalize_accent("system"), "system");
+        assert!(json.contains("\"accent\":\"violet\""));
     }
 }

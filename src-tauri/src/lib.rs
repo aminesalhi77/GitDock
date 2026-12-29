@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use gitdock_core::config::AppConfig;
+use gitdock_core::discover::{DiscoverRelease, DiscoverRepo, DownloadProgress};
 use gitdock_core::service::AppState;
 use gitdock_core::tool::Tool;
 
@@ -116,6 +117,61 @@ fn open_github(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), Str
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn discover_search(
+    state: tauri::State<Arc<AppState>>,
+    q: String,
+    category: Option<String>,
+) -> Result<Vec<DiscoverRepo>, String> {
+    state
+        .discover_search(&q, &category.unwrap_or_else(|| "all".into()))
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn discover_assets(
+    state: tauri::State<Arc<AppState>>,
+    owner: String,
+    repo: String,
+) -> Result<DiscoverRelease, String> {
+    state
+        .discover_assets(&owner, &repo)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn start_download(
+    state: tauri::State<Arc<AppState>>,
+    url: String,
+    filename: String,
+    owner: String,
+    repo: String,
+    description: Option<String>,
+    extract: Option<bool>,
+) -> Result<(), String> {
+    state
+        .start_download(
+            url,
+            filename,
+            owner,
+            repo,
+            description,
+            extract.unwrap_or(false),
+        )
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn download_progress(state: tauri::State<Arc<AppState>>) -> DownloadProgress {
+    state.download_progress()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn cancel_download(state: tauri::State<Arc<AppState>>) -> Result<(), String> {
+    state.cancel_download();
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn tool_icon(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, String> {
     let (bytes, ctype) = state.icon_bytes(&id).map_err(|e| e.message().to_string())?;
     Ok(format!("data:{ctype};base64,{}", b64(&bytes)))
@@ -170,7 +226,12 @@ pub fn run() {
             open_folder,
             open_readme,
             open_github,
-            tool_icon
+            tool_icon,
+            discover_search,
+            discover_assets,
+            start_download,
+            download_progress,
+            cancel_download
         ])
         .run(tauri::generate_context!())
         .expect("error while running GitDock");

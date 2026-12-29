@@ -12,8 +12,10 @@
     <script>
       (function () {
         var t = null;
+        var a = null;
         try {
           t = localStorage.getItem("gitdock.theme");
+          a = localStorage.getItem("gitdock.accent");
         } catch (e) {}
         var dark =
           t === "dark" ||
@@ -21,6 +23,9 @@
             window.matchMedia("(prefers-color-scheme: dark)").matches);
         if (t === "light") dark = false;
         document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        var accents = ["terracotta", "ocean", "forest", "amber", "violet", "slate", "system"];
+        if (!a || accents.indexOf(a) === -1) a = "terracotta";
+        document.documentElement.setAttribute("data-accent", a);
       })();
     </script>
   </head>
@@ -76,6 +81,9 @@
             <span class="ico" data-icon="shield"></span>Untrusted
             <span class="nav-count" data-count="untrusted">0</span>
           </button>
+          <button type="button" id="discoverNav" data-nav="discover">
+            <span class="ico" data-icon="compass"></span>Discover
+          </button>
         </nav>
         <div class="sidebar-foot">
           <button type="button" id="themeBtn" class="ghost" title="Toggle theme">
@@ -125,6 +133,50 @@
         <div class="workspace">
           <div class="grid-wrap">
             <div id="grid" class="grid"></div>
+            <div id="discover" class="discover hidden">
+              <div class="discover-head">
+                <h2>Discover</h2>
+                <p class="hint">
+                  Search public GitHub releases. Downloads are saved locally, indexed as untrusted,
+                  and never launched automatically. Scanning stays offline.
+                </p>
+                <form id="discoverForm" class="discover-form">
+                  <label class="search">
+                    <span class="ico" data-icon="search"></span>
+                    <input
+                      id="discoverQ"
+                      type="search"
+                      placeholder="Search GitHub repositories"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </label>
+                  <button type="submit" class="primary">Search</button>
+                </form>
+                <div class="chips" id="discoverChips" role="group" aria-label="Discover filters">
+                  <button type="button" data-chip="all" class="active">All</button>
+                  <button type="button" data-chip="cli">CLI</button>
+                  <button type="button" data-chip="appimages">AppImages</button>
+                  <button type="button" data-chip="utilities">Utilities</button>
+                </div>
+                <div id="rateBanner" class="banner hidden" role="status">
+                  <span id="rateText"></span>
+                  <button type="button" class="ghost" id="rateDismiss">Dismiss</button>
+                </div>
+                <div id="dlBar" class="dl-bar hidden">
+                  <div class="dl-meta">
+                    <span id="dlMsg">Idle</span>
+                    <span id="dlBytes"></span>
+                  </div>
+                  <div class="dl-track"><div id="dlFill" class="dl-fill"></div></div>
+                  <div class="dl-actions">
+                    <button type="button" class="ghost" id="dlCancel">Cancel</button>
+                    <button type="button" class="ghost" id="dlRetry">Retry</button>
+                  </div>
+                </div>
+              </div>
+              <div id="discoverResults" class="discover-results"></div>
+            </div>
             <div id="empty" class="empty hidden">
               <svg class="empty-mark" viewBox="0 0 32 32" aria-hidden="true">
                 <rect rx="8" width="32" height="32" fill="currentColor" opacity="0.18" />
@@ -187,6 +239,18 @@
           Scan roots (one path per line)
           <textarea id="optRoots" rows="5" spellcheck="false"></textarea>
         </label>
+        <fieldset class="accent-picker">
+          <legend>Color accent</legend>
+          <div id="accentSwatches" class="swatches"></div>
+        </fieldset>
+        <label class="field">
+          Download folder
+          <input id="optDownloadDir" type="text" spellcheck="false" placeholder="Leave blank for the default" />
+        </label>
+        <label class="field">
+          GitHub token (optional, stored locally, never logged)
+          <input id="optToken" type="password" autocomplete="off" spellcheck="false" />
+        </label>
         <label class="check">
           <input type="checkbox" id="optUnknown" />
           Include unknown executables in Downloads
@@ -197,7 +261,8 @@
         </label>
         <p class="hint">
           Scanning is read-only. GitDock never executes candidates during a scan and never
-          uploads telemetry. Leave roots blank to use the default home folders.
+          uploads telemetry. Leave roots blank to use the default home folders. Discover
+          talks to GitHub only after you search or download.
         </p>
         <div class="modal-actions">
           <button type="button" class="ghost" id="settingsClose">Close</button>

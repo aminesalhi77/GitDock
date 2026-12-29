@@ -1,5 +1,6 @@
 pub mod config;
 pub mod desktop;
+pub mod discover;
 pub mod error;
 pub mod git;
 pub mod github;

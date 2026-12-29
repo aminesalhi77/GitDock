@@ -14,6 +14,7 @@ const ICONS = {
   moon: '<svg viewBox="0 0 24 24"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   x: '<svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>',
+  compass: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polygon points="16 8 11 11 8 16 13 13 16 8"/></svg>',
   play: '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
   folder: '<svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   file: '<svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="14 3 14 9 20 9"/></svg>',
@@ -21,7 +22,9 @@ const ICONS = {
 
 const PALETTE = ["#c45c26", "#8c4a2f", "#b0892e", "#3f6f5a", "#3d5a73", "#6b4c7a", "#a34b1f", "#5c6b4a"];
 const THEME_KEY = "gitdock.theme";
+const ACCENT_KEY = "gitdock.accent";
 const VIEW_KEY = "gitdock.view";
+const ACCENTS = ["terracotta", "ocean", "forest", "amber", "violet", "slate", "system"];
 const RUNTIME_LABEL = {
   rust: "Rust",
   python: "Python",
@@ -44,7 +47,12 @@ const state = {
   view: "grid",
   paletteIndex: 0,
   paletteHits: [],
-  config: { include_unknown_executables: false, github_metadata: false, theme: "system", scan_roots: [] },
+  config: { include_unknown_executables: false, github_metadata: false, theme: "system", accent: "terracotta", scan_roots: [], download_dir: null, github_token: "" },
+  discoverOpen: false,
+  discoverChip: "all",
+  discoverHits: [],
+  lastDownload: null,
+  dlTimer: null,
 };
 
 function mountIcons(root = document) {
@@ -64,6 +72,36 @@ function readStoredTheme() {
 
 function writeStoredTheme(theme) {
   try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode */ }
+}
+
+function readStoredAccent() {
+  try {
+    const a = localStorage.getItem(ACCENT_KEY);
+    if (ACCENTS.indexOf(a) !== -1) return a;
+  } catch { /* private mode */ }
+  return null;
+}
+
+function writeStoredAccent(accent) {
+  try { localStorage.setItem(ACCENT_KEY, accent); } catch { /* private mode */ }
+}
+
+function applyAccent(accent) {
+  const name = ACCENTS.indexOf(accent) !== -1 ? accent : "terracotta";
+  document.documentElement.setAttribute("data-accent", name);
+  document.querySelectorAll(".swatch").forEach((el) => {
+    el.classList.toggle("active", el.getAttribute("data-accent") === name);
+  });
+}
+
+function persistAccent(accent) {
+  const name = ACCENTS.indexOf(accent) !== -1 ? accent : "terracotta";
+  state.config.accent = name;
+  writeStoredAccent(name);
+  applyAccent(name);
+  invokeCmd("save_config", { config: state.config }).catch((e) => {
+    showError(`Could not save accent: ${e.message || e}`);
+  });
 }
 
 function readView() {
@@ -125,6 +163,7 @@ async function invokeCmd(cmd, args = {}) {
       const err = new Error(msg);
       if (msg.indexOf("untrusted:") === 0 || msg.indexOf("confirmation") !== -1) err.status = 403;
       if (msg === "unknown tool") err.status = 404;
+      if (msg.toLowerCase().indexOf("rate limit") !== -1) err.status = 429;
       throw err;
     }
   }
@@ -172,6 +211,16 @@ async function httpInvoke(cmd, args) {
       return json("/api/launch-opts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, working_dir: args.working_dir, env_vars: args.env_vars }) });
     case "tool_icon":
       return `/api/icon?id=${encodeURIComponent(args.id)}`;
+    case "discover_search":
+      return json(`/api/discover?q=${encodeURIComponent(args.q || "")}&category=${encodeURIComponent(args.category || "all")}`);
+    case "discover_assets":
+      return json(`/api/discover/assets?owner=${encodeURIComponent(args.owner || "")}&repo=${encodeURIComponent(args.repo || "")}`);
+    case "start_download":
+      return json("/api/discover/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: args.url, filename: args.filename, owner: args.owner, repo: args.repo, description: args.description || null, extract: !!args.extract }) });
+    case "download_progress":
+      return json("/api/discover/progress");
+    case "cancel_download":
+      return json("/api/discover/cancel", { method: "POST" });
     default:
       throw new Error(`unknown command ${cmd}`);
   }
@@ -672,6 +721,253 @@ async function pollUntilIdle() {
   showError("Scan is taking longer than expected. Try Rescan.");
 }
 
+function formatBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function showRate(msg) {
+  const banner = document.getElementById("rateBanner");
+  const el = document.getElementById("rateText");
+  if (!banner || !el) return;
+  el.textContent = msg;
+  banner.classList.remove("hidden");
+}
+
+function hideRate() {
+  const banner = document.getElementById("rateBanner");
+  if (banner) banner.classList.add("hidden");
+}
+
+function setDiscoverOpen(on) {
+  state.discoverOpen = !!on;
+  const panel = document.getElementById("discover");
+  const grid = document.getElementById("grid");
+  const empty = document.getElementById("empty");
+  const nav = document.getElementById("discoverNav");
+  if (panel) panel.classList.toggle("hidden", !state.discoverOpen);
+  if (grid) grid.classList.toggle("hidden", state.discoverOpen);
+  if (empty && state.discoverOpen) empty.classList.add("hidden");
+  if (nav) nav.classList.toggle("active", state.discoverOpen);
+  document.querySelectorAll("#nav button[data-filter]").forEach((b) => {
+    if (state.discoverOpen) b.classList.remove("active");
+  });
+  if (!state.discoverOpen) {
+    document.querySelectorAll("#nav button[data-filter]").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-filter") === state.filter);
+    });
+    renderGrid();
+  } else if (!state.discoverHits.length) {
+    renderDiscoverResults([]);
+  }
+}
+
+function renderAccentSwatches() {
+  const host = document.getElementById("accentSwatches");
+  if (!host || host.childElementCount) {
+    applyAccent(state.config.accent || readStoredAccent() || "terracotta");
+    return;
+  }
+  ACCENTS.forEach((name) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch";
+    b.setAttribute("data-accent", name);
+    b.title = name;
+    b.setAttribute("aria-label", name);
+    b.addEventListener("click", () => persistAccent(name));
+    host.appendChild(b);
+  });
+  applyAccent(state.config.accent || readStoredAccent() || "terracotta");
+}
+
+function renderDiscoverResults(rows) {
+  const host = document.getElementById("discoverResults");
+  if (!host) return;
+  host.innerHTML = "";
+  if (!rows || !rows.length) {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = "No repositories yet. Search is opt-in and does not run until you press Search.";
+    host.appendChild(p);
+    return;
+  }
+  rows.forEach((repo) => {
+    const card = document.createElement("article");
+    card.className = "repo-card";
+    const h = document.createElement("h3");
+    h.textContent = repo.repo;
+    const owner = document.createElement("div");
+    owner.className = "owner";
+    owner.textContent = `${repo.owner} · ${repo.stars || 0} stars${repo.license ? ` · ${repo.license}` : ""}`;
+    const desc = document.createElement("p");
+    desc.className = "hint";
+    desc.textContent = repo.description || "No description";
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    if (repo.latest_tag) {
+      const tag = document.createElement("span");
+      tag.className = "badge";
+      tag.textContent = repo.latest_tag;
+      meta.appendChild(tag);
+    }
+    const dl = document.createElement("span");
+    dl.className = "badge";
+    dl.textContent = `${repo.latest_downloads || 0} downloads`;
+    meta.appendChild(dl);
+    const actions = document.createElement("div");
+    actions.className = "empty-actions";
+    const rel = document.createElement("button");
+    rel.type = "button";
+    rel.className = "primary";
+    rel.textContent = "Show assets";
+    rel.addEventListener("click", () => loadAssets(card, repo, rel));
+    const src = document.createElement("button");
+    src.type = "button";
+    src.className = "ghost";
+    src.textContent = "Source zip";
+    src.addEventListener("click", () => loadAssets(card, repo, rel, true));
+    actions.append(rel, src);
+    const assets = document.createElement("div");
+    assets.className = "asset-list";
+    card.append(h, owner, desc, meta, actions, assets);
+    host.appendChild(card);
+  });
+}
+
+async function loadAssets(card, repo, btn, wantSource) {
+  try {
+    if (btn) btn.disabled = true;
+    const rel = await invokeCmd("discover_assets", { owner: repo.owner, repo: repo.repo });
+    const host = card.querySelector(".asset-list");
+    host.innerHTML = "";
+    if (wantSource) {
+      const url = rel.source_zip_url;
+      if (!url) {
+        showError("No source zip on the latest release");
+        return;
+      }
+      await beginDownload({
+        url,
+        filename: `${repo.repo}-${rel.tag || "source"}-src.zip`,
+        owner: repo.owner,
+        repo: repo.repo,
+        description: repo.description,
+        extract: true,
+      });
+      return;
+    }
+    (rel.assets || []).forEach((asset) => {
+      const row = document.createElement("div");
+      row.className = "asset-row" + (asset.recommended ? " recommended" : "");
+      const grow = document.createElement("div");
+      grow.className = "grow";
+      grow.textContent = asset.name;
+      const bits = document.createElement("span");
+      bits.className = "hint";
+      bits.textContent = `${formatBytes(asset.size)}${asset.recommended ? " · this OS" : ""}${asset.is_checksum ? " · checksum" : ""}`;
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = asset.recommended ? "primary" : "ghost";
+      go.textContent = "Download";
+      go.disabled = !!asset.is_checksum;
+      const archive = /\.(zip|tar\.gz|tgz|tar\.xz)$/i.test(asset.name);
+      go.addEventListener("click", () => beginDownload({
+        url: asset.url,
+        filename: asset.name,
+        owner: repo.owner,
+        repo: repo.repo,
+        description: repo.description,
+        extract: archive,
+      }));
+      row.append(grow, bits, go);
+      host.appendChild(row);
+    });
+    if (!(rel.assets || []).length) {
+      const p = document.createElement("p");
+      p.className = "hint";
+      p.textContent = "No release assets. You can still download the source zip.";
+      host.appendChild(p);
+    }
+  } catch (err) {
+    const msg = err.message || String(err);
+    if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
+    else showError(msg);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function beginDownload(args) {
+  state.lastDownload = args;
+  try {
+    document.getElementById("dlBar").classList.remove("hidden");
+    await invokeCmd("start_download", args);
+    toast("Download started — it will stay untrusted");
+    pollDownload();
+  } catch (err) {
+    const msg = err.message || String(err);
+    if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
+    else showError(msg);
+  }
+}
+
+async function pollDownload() {
+  if (state.dlTimer) clearInterval(state.dlTimer);
+  const tick = async () => {
+    try {
+      const p = await invokeCmd("download_progress");
+      const bar = document.getElementById("dlBar");
+      const msg = document.getElementById("dlMsg");
+      const bytes = document.getElementById("dlBytes");
+      const fill = document.getElementById("dlFill");
+      if (!bar) return;
+      bar.classList.remove("hidden");
+      msg.textContent = p.message || p.status || "";
+      bytes.textContent = p.bytes ? formatBytes(p.bytes) : "";
+      fill.style.width = p.total && p.bytes ? `${Math.min(100, (p.bytes / p.total) * 100)}%` : (p.status === "done" ? "100%" : (p.bytes ? "40%" : "8%"));
+      if (p.status === "done") {
+        clearInterval(state.dlTimer);
+        state.dlTimer = null;
+        toast("Download indexed as untrusted");
+        await loadTools();
+      } else if (p.status === "error" || p.status === "cancelled") {
+        clearInterval(state.dlTimer);
+        state.dlTimer = null;
+        if (p.status === "error") showError(p.message);
+      }
+    } catch (err) {
+      showError(err.message || String(err));
+    }
+  };
+  await tick();
+  state.dlTimer = setInterval(tick, 400);
+}
+
+async function runDiscoverSearch(ev) {
+  if (ev) ev.preventDefault();
+  const q = document.getElementById("discoverQ").value.trim();
+  if (!q) {
+    showError("Enter a search query");
+    return;
+  }
+  hideRate();
+  const host = document.getElementById("discoverResults");
+  host.innerHTML = "<p class=\"hint\">Searching GitHub…</p>";
+  try {
+    const rows = await invokeCmd("discover_search", { q, category: state.discoverChip });
+    state.discoverHits = rows || [];
+    renderDiscoverResults(state.discoverHits);
+  } catch (err) {
+    host.innerHTML = "";
+    const msg = err.message || String(err);
+    if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
+    else showError(msg);
+  }
+}
+
 function fillSettings() {
   document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
   document.getElementById("optGithub").checked = !!state.config.github_metadata;
@@ -679,6 +975,11 @@ function fillSettings() {
   document.getElementById("optRoots").value = (state.config.scan_roots && state.config.scan_roots.length
     ? state.config.scan_roots
     : roots).join("\n");
+  const dl = document.getElementById("optDownloadDir");
+  if (dl) dl.value = state.config.download_dir || "";
+  const tok = document.getElementById("optToken");
+  if (tok) tok.value = state.config.github_token || "";
+  renderAccentSwatches();
 }
 
 function openSettings() {
@@ -695,10 +996,14 @@ async function loadConfig() {
     const theme = stored || state.config.theme || "system";
     state.config.theme = theme;
     applyTheme(theme);
+    const accent = readStoredAccent() || state.config.accent || "terracotta";
+    state.config.accent = accent;
+    applyAccent(accent);
     fillSettings();
   } catch (err) {
     showError(`Could not load settings: ${err.message || err}`);
     applyTheme(readStoredTheme() || "system");
+    applyAccent(readStoredAccent() || "terracotta");
   }
 }
 
@@ -709,6 +1014,14 @@ async function saveConfig() {
     .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
+  const dl = document.getElementById("optDownloadDir");
+  state.config.download_dir = dl && dl.value.trim() ? dl.value.trim() : null;
+  const tok = document.getElementById("optToken");
+  state.config.github_token = tok ? tok.value.trim() : (state.config.github_token || "");
+  const accent = state.config.accent || readStoredAccent() || "terracotta";
+  state.config.accent = accent;
+  writeStoredAccent(accent);
+  applyAccent(accent);
   try {
     await invokeCmd("save_config", { config: state.config });
     document.getElementById("settings").classList.add("hidden");
@@ -788,6 +1101,7 @@ async function boot() {
   state.view = readView();
   applyView(state.view);
   applyTheme(readStoredTheme() || "system");
+  applyAccent(readStoredAccent() || "terracotta");
   await loadConfig();
   await loadTools();
   const s = await loadStatus();
@@ -803,10 +1117,16 @@ async function boot() {
 function bind() {
   mountIcons();
   document.getElementById("nav").addEventListener("click", (ev) => {
+    const disc = ev.target.closest("#discoverNav");
+    if (disc) {
+      setDiscoverOpen(true);
+      return;
+    }
     const btn = ev.target.closest("button[data-filter]");
     if (!btn) return;
     state.filter = btn.getAttribute("data-filter");
-    document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b === btn));
+    setDiscoverOpen(false);
+    document.querySelectorAll("#nav button[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
     loadTools();
   });
   const search = document.getElementById("search");
@@ -822,6 +1142,21 @@ function bind() {
   document.getElementById("settingsBtn").onclick = openSettings;
   document.getElementById("settingsClose").onclick = () => document.getElementById("settings").classList.add("hidden");
   document.getElementById("settingsSave").onclick = saveConfig;
+  const form = document.getElementById("discoverForm");
+  if (form) form.addEventListener("submit", runDiscoverSearch);
+  document.getElementById("discoverChips").addEventListener("click", (ev) => {
+    const chip = ev.target.closest("button[data-chip]");
+    if (!chip) return;
+    state.discoverChip = chip.getAttribute("data-chip");
+    document.querySelectorAll("#discoverChips button").forEach((b) => b.classList.toggle("active", b === chip));
+  });
+  document.getElementById("rateDismiss").onclick = hideRate;
+  document.getElementById("dlCancel").onclick = () => {
+    invokeCmd("cancel_download").then(() => toast("Cancel requested")).catch((e) => showError(e.message));
+  };
+  document.getElementById("dlRetry").onclick = () => {
+    if (state.lastDownload) beginDownload(state.lastDownload);
+  };
   document.getElementById("errorDismiss").onclick = clearError;
   document.getElementById("viewGrid").onclick = () => applyView("grid");
   document.getElementById("viewList").onclick = () => applyView("list");
@@ -878,6 +1213,7 @@ function bind() {
       closePalette();
       document.getElementById("modal").classList.add("hidden");
       document.getElementById("settings").classList.add("hidden");
+      if (state.discoverOpen) setDiscoverOpen(false);
       state.selected = null;
       search.blur();
       renderDetail();

@@ -80,6 +80,16 @@ pub fn default_scan_roots() -> Vec<PathBuf> {
     crate::platform::default_scan_roots()
 }
 
+pub fn default_download_dir() -> PathBuf {
+    if let Some(home) = home_dir() {
+        let apps = home.join("Applications");
+        if apps.is_dir() {
+            return apps.join("GitDock");
+        }
+    }
+    gitdock_data_dir().join("downloads")
+}
+
 pub fn is_under(child: &Path, parent: &Path) -> bool {
     let child = child.components();
     let parent_c: Vec<_> = parent.components().collect();
