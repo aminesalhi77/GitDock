@@ -2524,18 +2524,31 @@ fn decode_entities(s: &str) -> String {
     out
 }
 
+fn floor_char_boundary(s: &str, mut i: usize) -> usize {
+    if i >= s.len() {
+        return s.len();
+    }
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 fn truncate_words(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }
-    let take = max.saturating_sub(1);
+    let take = floor_char_boundary(s, max.saturating_sub(1));
     let mut end = take;
-    if let Some(idx) = s.get(..take).and_then(|h| h.rfind(|c: char| c.is_whitespace())) {
+    if let Some(idx) = s
+        .get(..take)
+        .and_then(|h| h.rfind(|c: char| c.is_whitespace()))
+    {
         if idx > max / 3 {
             end = idx;
         }
     }
-    let mut out = s[..end].trim_end().to_string();
+    let mut out = s.get(..end).unwrap_or("").trim_end().to_string();
     out.push('…');
     out
 }
@@ -2951,6 +2964,16 @@ mod tests {
         assert_eq!(b, vec!["/opt/My App/bin".to_string(), "--flag".to_string()]);
         let c = split_exec(r#"/bin/echo 100%%"#);
         assert_eq!(c, vec!["/bin/echo".to_string(), "100%".to_string()]);
+    }
+
+    #[test]
+    fn truncate_words_does_not_panic_inside_ellipsis() {
+        let mut s = "x".repeat(178);
+        s.push('…');
+        s.push_str(" and then more description text that exceeds the byte budget");
+        let out = truncate_words(&s, 180);
+        assert!(out.ends_with('…'), "{out}");
+        assert!(std::str::from_utf8(out.as_bytes()).is_ok());
     }
 
     #[test]
