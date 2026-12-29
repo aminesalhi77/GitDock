@@ -1392,7 +1392,7 @@ fn pick_launch(
         .peek_binaries
         .iter()
         .chain(info.binaries.iter())
-        .filter(|p| {
+        .filter(|&p| {
             !claimed.contains(p) && !is_junk_launch(p) && looks_like_native_binary(p)
         })
         .cloned()
@@ -1413,7 +1413,7 @@ fn pick_launch(
     let mut scripts: Vec<PathBuf> = info
         .scripts
         .iter()
-        .filter(|p| !claimed.contains(p) && is_entry_script(p, &hint))
+        .filter(|&p| !claimed.contains(p) && is_entry_script(p, &hint))
         .cloned()
         .collect();
     scripts.sort_by_key(|p| launch_name_rank(p, &hint));
