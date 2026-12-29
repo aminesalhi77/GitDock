@@ -92,7 +92,10 @@ pub fn plan_manifest(facts: &RepoFacts, host: &HostProfile) -> LaunchPlan {
         return LaunchPlan::inspect(RunIntent::DocsOnly, "Docs-only repository")
             .cite("readme", Some("README.md".into()), "README present; no runnable manifest");
     }
-    LaunchPlan::inspect(RunIntent::Unknown, "No runnable command for this repository")
+    LaunchPlan::inspect(
+        RunIntent::Unknown,
+        "Inspect this repository — no single default command",
+    )
 }
 
 fn plan_godot(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {

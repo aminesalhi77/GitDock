@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::scan::split_exec;
-use crate::tool::{LaunchMode, Tool, ToolKind};
+use crate::tool::{LaunchMode, RunIntent, Tool, ToolKind};
 
 #[derive(Debug)]
 pub enum LaunchOutcome {
@@ -24,31 +24,20 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
         )));
     }
 
-    // Never blindly exec an empty command. Inspect README / GitHub instead.
-    if tool.launch_command.trim().is_empty() {
-        match open_readme_or_github(tool) {
-            Ok(outcome) => return Ok(outcome),
-            Err(_) => {
-                let msg = tool
-                    .caveat
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .map(|c| format!("{c}. Open the README or install the required runtime."))
-                    .unwrap_or_else(|| {
-                        "nothing to launch — inspect the README or GitHub page".into()
-                    });
-                return Err(Error::new(msg));
-            }
-        }
+    // Empty command, missing runtime, or Inspect/docs plans never exec.
+    // Open README/GitHub and return structured diagnostics instead of
+    // the old "no runnable command for this repo" dead-end.
+    if should_inspect(tool) {
+        return inspect_fallback(tool);
     }
     if is_docs_launch(&tool.launch_command) {
         return Err(Error::new(
-            "refusing to launch a documentation file — no runnable command",
+            "refusing to launch a documentation file — inspect the README instead",
         ));
     }
     if is_random_python_launch(tool) {
         return Err(Error::new(
-            "refusing to launch a helper Python file — no runnable command",
+            "refusing to launch a helper Python file — inspect the README instead",
         ));
     }
 
@@ -73,6 +62,59 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
                 LaunchMode::Gui => launch_direct(tool),
             }
         }
+    }
+}
+
+fn should_inspect(tool: &Tool) -> bool {
+    if tool.launch_command.trim().is_empty() {
+        return true;
+    }
+    if tool.plan_status == "missing-runtime" || tool.plan_status == "inspect" {
+        return true;
+    }
+    matches!(tool.intent, RunIntent::DocsOnly | RunIntent::Inspect)
+}
+
+fn inspect_message(tool: &Tool) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(c) = tool.caveat.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(c.to_string());
+    }
+    let missing: Vec<&str> = tool
+        .host_needs
+        .iter()
+        .filter(|n| !n.found)
+        .map(|n| n.name.as_str())
+        .collect();
+    if !missing.is_empty() {
+        parts.push(format!("Missing: {}", missing.join(", ")));
+    }
+    if let Some(entry) = tool
+        .entry_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parts.push(format!("Entry: {entry}"));
+    }
+    if parts.is_empty() {
+        parts.push(match tool.intent {
+            RunIntent::DocsOnly => "Docs-only repository — open the README.".into(),
+            RunIntent::GuiGame => "Godot project — install Godot to run.".into(),
+            RunIntent::DevServer => "Web app — install npm dependencies to run.".into(),
+            RunIntent::Cli => "CLI project — install the required runtime, then Launch.".into(),
+            RunIntent::Inspect => "Inspect this repository — no single default command.".into(),
+            _ => "Nothing to launch — inspect the README or GitHub page.".into(),
+        });
+    }
+    parts.push("Open the README or install the required runtime.".into());
+    parts.join(" ")
+}
+
+fn inspect_fallback(tool: &Tool) -> Result<LaunchOutcome> {
+    match open_readme_or_github(tool) {
+        Ok(outcome) => Ok(outcome),
+        Err(_) => Err(Error::new(inspect_message(tool))),
     }
 }
 
@@ -322,9 +364,7 @@ pub fn open_readme_or_github(tool: &Tool) -> Result<LaunchOutcome> {
         open_path(&dir)?;
         return Ok(LaunchOutcome::OpenedReadme);
     }
-    Err(Error::new(
-        "nothing to launch: empty command and no README or GitHub URL",
-    ))
+    Err(Error::new(inspect_message(tool)))
 }
 
 pub fn open_folder(tool: &Tool) -> Result<()> {
@@ -439,9 +479,72 @@ mod tests {
         t.launch_command.clear();
         t.path = "/tmp/gitdock-missing-repo-path".into();
         t.caveat = Some("Godot 4 project — install Godot to run".into());
+        t.intent = RunIntent::GuiGame;
+        t.plan_status = "missing-runtime".into();
+        t.entry_path = Some("game/project.godot".into());
+        t.host_needs = vec![crate::tool::HostNeed {
+            name: "Godot".into(),
+            found: false,
+        }];
         let err = launch(&t, true).unwrap_err();
         assert!(err.message().contains("install Godot"));
+        assert!(err.message().contains("Missing: Godot"));
+        assert!(err.message().contains("Entry: game/project.godot"));
+        assert!(!err.message().contains("no runnable command for this repo"));
         assert!(!err.message().contains("no binary, Godot project, Cargo"));
+    }
+
+    #[test]
+    fn go_cmd_missing_runtime_is_inspect_not_dead_end() {
+        let mut t = untrusted_tool();
+        t.trusted = true;
+        t.kind = ToolKind::Repo;
+        t.launch_command.clear();
+        t.path = "/tmp/gitdock-missing-go".into();
+        t.intent = RunIntent::Cli;
+        t.plan_status = "missing-runtime".into();
+        t.caveat = Some("Go project — install Go to run".into());
+        t.entry_path = Some("cmd/nuclei/main.go".into());
+        t.host_needs = vec![crate::tool::HostNeed {
+            name: "Go".into(),
+            found: false,
+        }];
+        let err = launch(&t, true).unwrap_err();
+        assert!(err.message().contains("install Go"));
+        assert!(err.message().contains("cmd/nuclei/main.go"));
+        assert!(!err.message().contains("no runnable command for this repo"));
+    }
+
+    #[test]
+    fn npm_missing_node_modules_does_not_exec_or_dead_end() {
+        let mut t = untrusted_tool();
+        t.trusted = true;
+        t.kind = ToolKind::Repo;
+        t.launch_command = "npm run dev".into();
+        t.path = "/tmp/gitdock-missing-nm".into();
+        t.intent = RunIntent::DevServer;
+        t.plan_status = "missing-runtime".into();
+        t.caveat = Some("Run npm install first".into());
+        t.host_needs = vec![crate::tool::HostNeed {
+            name: "node_modules".into(),
+            found: false,
+        }];
+        let err = launch(&t, true).unwrap_err();
+        assert!(err.message().contains("npm install"));
+        assert!(err.message().contains("node_modules"));
+        assert!(!err.message().contains("no runnable command for this repo"));
+    }
+
+    #[test]
+    fn ready_go_cmd_is_not_inspect() {
+        let mut t = untrusted_tool();
+        t.trusted = true;
+        t.kind = ToolKind::Repo;
+        t.launch_command = "go run ./cmd/nuclei".into();
+        t.intent = RunIntent::Cli;
+        t.plan_status = "ready".into();
+        t.entry_path = Some("cmd/nuclei/main.go".into());
+        assert!(!should_inspect(&t));
     }
 
     #[test]
