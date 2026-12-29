@@ -20,45 +20,7 @@ jobs:
         with:
           components: clippy
       - name: Test
-        run: |
-          set +e
-          cargo test --message-format=json > cargo-test.json
-          status=$?
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          notes = []
-          raw_text = Path("cargo-test.json").read_text(errors="replace")
-          for raw in raw_text.splitlines():
-              raw = raw.strip()
-              if not raw.startswith("{"):
-                  continue
-              try:
-                  msg = json.loads(raw)
-              except json.JSONDecodeError:
-                  continue
-              reason = msg.get("reason")
-              if reason == "compiler-message":
-                  m = msg.get("message") or {}
-                  if m.get("level") != "error":
-                      continue
-                  spans = m.get("spans") or []
-                  primary = next((s for s in spans if s.get("is_primary")), spans[0] if spans else None)
-                  text = (m.get("message") or "compile error").replace("\n", " ")[:300]
-                  if primary:
-                      notes.append(f"::error file={primary.get('file_name')},line={primary.get('line_start') or 1}::{text}")
-                  else:
-                      notes.append(f"::error::{text}")
-              elif msg.get("event") == "failed" or (reason == "test" and msg.get("passed") is False):
-                  name = msg.get("name") or msg.get("test") or "test"
-                  out = (msg.get("stdout") or msg.get("message") or "").replace("\n", " ")[:240]
-                  notes.append(f"::error::{name} failed {out}")
-          if not notes:
-              notes.append("::error::cargo test failed with no compiler-message; json bytes=%d status see job" % len(raw_text))
-          for line in notes[:8]:
-              print(line)
-          PY
-          exit $status
+        run: cargo test
       - name: Clippy
         run: |
           set +e

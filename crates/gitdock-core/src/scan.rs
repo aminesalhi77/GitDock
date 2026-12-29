@@ -132,7 +132,8 @@ fn immediate_child_has_project_signal(path: &Path) -> bool {
         if !child.is_dir() {
             return false;
         }
-        let name = ent.file_name().to_string_lossy();
+        let fname = ent.file_name();
+        let name = fname.to_string_lossy();
         if name_eq_any(name.as_ref(), EXCLUDE_DIR_NAMES) || name.starts_with('.') {
             return false;
         }
@@ -1572,6 +1573,58 @@ mod tests {
         });
         assert!(with_extras.iter().any(|t| t.path.contains("gitlab")));
         assert!(with_extras.iter().any(|t| t.kind == ToolKind::Appimage));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn finds_github_repo_outside_named_project_folders() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-unlisted-{nanos}"));
+        fs::create_dir_all(home.join("mytool")).unwrap();
+        fs::write(
+            home.join("mytool").join("Cargo.toml"),
+            "[package]\nname = \"mytool\"\nrepository = \"https://github.com/acme/mytool\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join("company").join("cli").join(".git")).unwrap();
+        fs::write(
+            home.join("company").join("cli").join(".git").join("config"),
+            "[remote \"origin\"]\n\turl = git@github.com:acme/cli.git\n",
+        )
+        .unwrap();
+        let allowed: [PathBuf; 0] = [];
+        assert!(should_descend(
+            &home,
+            &home.join("mytool"),
+            &home,
+            &allowed,
+            Some(home.as_path()),
+        ));
+        assert!(should_descend(
+            &home,
+            &home.join("company"),
+            &home,
+            &allowed,
+            Some(home.as_path()),
+        ));
+        let tools = scan(&ScanOptions {
+            roots: vec![home.clone()],
+            home: Some(home.clone()),
+            ..ScanOptions::default()
+        });
+        assert!(
+            tools
+                .iter()
+                .any(|t| t.github_repo.as_deref() == Some("mytool")),
+            "expected ~/mytool from Cargo.toml repository, got {tools:?}"
+        );
+        assert!(
+            tools.iter().any(|t| t.github_repo.as_deref() == Some("cli")),
+            "expected ~/company/cli git clone, got {tools:?}"
+        );
         let _ = fs::remove_dir_all(&home);
     }
 
