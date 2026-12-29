@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::collections::HashMap;
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
@@ -48,6 +49,9 @@ pub struct ScanStatus {
     /// `idle` | `discover` | `catalog` | `done` | `error`
     #[serde(default)]
     pub phase: String,
+    /// Last scan panic or save error. Cleared after a successful scan.
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 impl Default for ScanStatus {
@@ -63,6 +67,7 @@ impl Default for ScanStatus {
             repos_found: 0,
             skipped_dirs: 0,
             phase: "idle".into(),
+            last_error: None,
         }
     }
 }
@@ -186,14 +191,18 @@ impl AppState {
         let idx = self.index.lock().unwrap();
         let mut tools = idx.tools.clone();
         mark_duplicates(&mut tools);
-        filter_tools(
+        let mut tools = filter_tools(
             &tools,
             q,
             filter,
             github_only,
             include_local_apps,
             include_other_git,
-        )
+        );
+        if !q.trim().is_empty() {
+            crate::rank::rank_tools(q, &mut tools);
+        }
+        tools
     }
 
     pub fn effective_roots(&self) -> Vec<String> {
@@ -246,13 +255,18 @@ impl AppState {
 
     fn run_scan(&self) {
         let result = panic::catch_unwind(AssertUnwindSafe(|| self.run_scan_inner()));
-        *self.scanning.lock().unwrap() = false;
-        if result.is_err() {
-            let mut s = self.scan.lock().unwrap();
+        {
+            let mut scanning = self.scanning.lock().unwrap_or_else(|e| e.into_inner());
+            *scanning = false;
+        }
+        if let Err(payload) = result {
+            let msg = panic_message(payload.as_ref());
+            let mut s = self.scan.lock().unwrap_or_else(|e| e.into_inner());
             s.status = "error".into();
             s.phase = "error".into();
             s.message = "Scan aborted".into();
-            s.error = Some("scan panicked; lock released".into());
+            s.error = Some(msg.clone());
+            s.last_error = Some(msg);
         }
     }
 
@@ -317,12 +331,14 @@ impl AppState {
             s.phase = "error".into();
             s.message = format!("scan save failed: {e}");
             s.error = Some(e.to_string());
+            s.last_error = Some(e.to_string());
             return;
         }
         {
             let mut s = self.scan.lock().unwrap();
             s.status = "done".into();
             s.phase = "done".into();
+            s.last_error = None;
             s.message = if found == 0 && github_only {
                 "No GitHub tools found. Open Settings or click Local.".into()
             } else {
@@ -669,6 +685,16 @@ impl AppState {
     }
 }
 
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        format!("scan panicked: {s}")
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        format!("scan panicked: {s}")
+    } else {
+        "scan panicked; lock released".into()
+    }
+}
+
 fn apply_needs_update_tag(tags: &mut Vec<String>, has_update: bool) -> bool {
     let has = tags.iter().any(|x| x == "needs-update");
     if has_update && !has {
@@ -899,11 +925,23 @@ mod tests {
     fn scan_panic_releases_scanning_flag() {
         let scanning = Mutex::new(true);
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            let _ = scanning.lock().unwrap();
             panic!("boom");
         }));
         assert!(result.is_err());
-        *scanning.lock().unwrap() = false;
-        assert!(!*scanning.lock().unwrap());
+        {
+            let mut guard = scanning.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = false;
+        }
+        assert!(!*scanning.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    #[test]
+    fn panic_message_is_surfaced_as_last_error() {
+        let payload: Box<dyn Any + Send> = Box::new("boom");
+        let msg = panic_message(payload.as_ref());
+        assert_eq!(msg, "scan panicked: boom");
+        let mut s = ScanStatus::default();
+        s.last_error = Some(msg);
+        assert_eq!(s.last_error.as_deref(), Some("scan panicked: boom"));
     }
 }

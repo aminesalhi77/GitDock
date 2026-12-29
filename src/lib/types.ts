@@ -55,6 +55,7 @@ export type ScanStatus = {
   repos_found?: number;
   skipped_dirs?: number;
   phase?: string;
+  last_error?: string | null;
 };
 
 export type AppConfig = {
