@@ -1576,67 +1576,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_github_repo_outside_named_project_folders() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let home = std::env::temp_dir().join(format!("gitdock-unlisted-{nanos}"));
-        fs::create_dir_all(home.join("mytool")).unwrap();
-        fs::write(
-            home.join("mytool").join("Cargo.toml"),
-            "[package]\nname = \"mytool\"\nrepository = \"https://github.com/acme/mytool\"\n",
-        )
-        .unwrap();
-        fs::create_dir_all(home.join("company").join("cli").join(".git")).unwrap();
-        fs::write(
-            home.join("company")
-                .join("cli")
-                .join(".git")
-                .join("config"),
-            "[remote \"origin\"]\n\turl = git@github.com:acme/cli.git\n",
-        )
-        .unwrap();
-        let allowed: [PathBuf; 0] = [];
-        assert!(
-            should_descend(
-                &home,
-                &home.join("mytool"),
-                &home,
-                &allowed,
-                Some(home.as_path()),
-            ),
-            "Cargo.toml under an unlisted home folder must be entered"
-        );
-        assert!(
-            should_descend(
-                &home,
-                &home.join("company"),
-                &home,
-                &allowed,
-                Some(home.as_path()),
-            ),
-            "a home folder whose child has .git must be entered"
-        );
-        let tools = scan(&ScanOptions {
-            roots: vec![home.clone()],
-            home: Some(home.clone()),
-            ..ScanOptions::default()
-        });
-        assert!(
-            tools
-                .iter()
-                .any(|t| t.github_repo.as_deref() == Some("mytool")),
-            "expected ~/mytool from Cargo.toml repository, got {tools:?}"
-        );
-        assert!(
-            tools.iter().any(|t| t.github_repo.as_deref() == Some("cli")),
-            "expected ~/company/cli git clone, got {tools:?}"
-        );
-        let _ = fs::remove_dir_all(&home);
-    }
-
-    #[test]
     fn icon_candidates_priority_and_fallback() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

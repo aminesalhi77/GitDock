@@ -20,43 +20,7 @@ jobs:
         with:
           components: clippy
       - name: Test
-        run: |
-          set +e
-          cargo test --message-format=json > cargo-test.json 2> cargo-test.err
-          status=$?
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          err = Path("cargo-test.err").read_text(errors="replace")
-          for line in err.splitlines():
-              line = line.replace("\r", "").strip()
-              if line:
-                  print(f"::error::{line[:240]}")
-          for raw in Path("cargo-test.json").read_text(errors="replace").splitlines():
-              raw = raw.strip()
-              if not raw:
-                  continue
-              try:
-                  msg = json.loads(raw)
-              except json.JSONDecodeError:
-                  continue
-              if msg.get("reason") != "compiler-message":
-                  continue
-              m = msg.get("message") or {}
-              level = m.get("level")
-              if level not in ("error", "warning"):
-                  continue
-              spans = m.get("spans") or []
-              primary = next((s for s in spans if s.get("is_primary")), spans[0] if spans else None)
-              text = (m.get("rendered") or m.get("message") or "cargo").replace("\n", " ").replace("\r", "")
-              if primary:
-                  path = primary.get("file_name") or ""
-                  line = primary.get("line_start") or 1
-                  print(f"::{'error' if level == 'error' else 'warning'} file={path},line={line}::{text[:400]}")
-              else:
-                  print(f"::{'error' if level == 'error' else 'warning'}::{text[:400]}")
-          PY
-          exit $status
+        run: cargo test
       - name: Clippy
         run: |
           set +e
