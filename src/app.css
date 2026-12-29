@@ -220,12 +220,16 @@ a.ghost, a.primary { text-decoration: none; }
   background: var(--card);
 }
 .view-toggle .icon-btn {
-  width: 34px;
   height: 32px;
-  padding: 0;
+  padding: 0 10px;
   justify-content: center;
   border-radius: 0;
   color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  gap: 6px;
 }
 .view-toggle .icon-btn.active {
   background: var(--hover);
@@ -251,8 +255,8 @@ a.ghost, a.primary { text-decoration: none; }
 .nav button { cursor: pointer; }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 16px;
 }
 .card {
   background: var(--card);
@@ -274,7 +278,7 @@ a.ghost, a.primary { text-decoration: none; }
 }
 .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .card-icon {
-  width: 52px; height: 52px; border-radius: 14px;
+  width: 64px; height: 64px; border-radius: 16px;
   display: grid; place-items: center;
   font-weight: 700; letter-spacing: -0.03em;
   color: var(--accent);
@@ -311,7 +315,14 @@ a.ghost, a.primary { text-decoration: none; }
   background: var(--hover);
   border-color: var(--border);
 }
-.card-name { font-weight: 600; letter-spacing: -0.01em; }
+.card-name { font-weight: 650; letter-spacing: -0.02em; font-size: 15px; }
+.card-sub {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .card-desc {
   color: var(--muted);
   font-size: 12px;
@@ -728,8 +739,15 @@ textarea, select {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px;
+  padding: 14px 16px;
 }
+.repo-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.repo-body { flex: 1; min-width: 0; }
+.repo-actions { flex: none; display: flex; flex-direction: column; gap: 8px; }
 .repo-card h3 { margin: 0 0 4px; font-size: 16px; }
 .repo-card .owner { color: var(--muted); font-size: 12px; }
 .repo-card .stars { color: var(--text); font-size: 12px; }

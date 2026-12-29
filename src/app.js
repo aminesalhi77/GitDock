@@ -1,5 +1,5 @@
 /* GitDock UI — no framework. */
-const BUILD = "0.1.3";
+const BUILD = "0.1.4";
 const ICONS = {
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
   list: '<svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
@@ -462,6 +462,26 @@ function applyFallbackIcon(icon, tool) {
   icon.append(mark.firstChild, mono);
 }
 
+function iconCandidates(tool) {
+  const c = [];
+  if (tool.icon_path) c.push(`/api/icon?id=${encodeURIComponent(tool.id)}`);
+  const o = tool.github_owner;
+  const r = tool.github_repo;
+  if (o && r) {
+    const base = `https://raw.githubusercontent.com/${o}/${r}/HEAD`;
+    c.push(
+      `${base}/logo.png`,
+      `${base}/logo.svg`,
+      `${base}/icon.png`,
+      `${base}/assets/logo.png`,
+      `${base}/static/${r}-logo.png`,
+      `${base}/static/logo.png`
+    );
+  }
+  if (o) c.push(`https://github.com/${o}.png?size=80`);
+  return c;
+}
+
 function makeIcon(tool, size) {
   const icon = document.createElement("div");
   icon.className = "card-icon";
@@ -469,21 +489,23 @@ function makeIcon(tool, size) {
     icon.style.width = size;
     icon.style.height = size;
   }
-  const img = document.createElement("img");
-  img.alt = "";
-  let src = "";
-  if (tool.icon_path) {
-    src = `/api/icon?id=${encodeURIComponent(tool.id)}`;
-    invokeCmd("tool_icon", { id: tool.id }).then((u) => { if (u) img.src = u; }).catch(() => applyFallbackIcon(icon, tool));
-  } else if (tool.github_owner) {
-    src = `https://github.com/${tool.github_owner}.png?size=80`;
-  }
-  if (!src) {
+  const list = iconCandidates(tool);
+  if (!list.length) {
     applyFallbackIcon(icon, tool);
     return icon;
   }
-  img.src = src;
-  img.addEventListener("error", () => applyFallbackIcon(icon, tool));
+  const img = document.createElement("img");
+  img.alt = "";
+  let i = 0;
+  img.src = list[0];
+  if (tool.icon_path) {
+    invokeCmd("tool_icon", { id: tool.id }).then((u) => { if (u) img.src = u; }).catch(() => {});
+  }
+  img.addEventListener("error", () => {
+    i += 1;
+    if (i < list.length) img.src = list[i];
+    else applyFallbackIcon(icon, tool);
+  });
   icon.appendChild(img);
   return icon;
 }
@@ -569,10 +591,15 @@ function renderGrid() {
     const name = document.createElement("div");
     name.className = "card-name";
     name.textContent = tool.name;
+    const sub = document.createElement("div");
+    sub.className = "card-sub";
+    sub.textContent = tool.github_owner && tool.github_repo
+      ? `${tool.github_owner}/${tool.github_repo}`
+      : (tool.path || "");
     const desc = document.createElement("div");
     desc.className = "card-desc";
-    desc.textContent = cleanDesc(tool.description) || tool.path;
-    el.append(makeIcon(tool), name, metaBits(tool), desc);
+    desc.textContent = cleanDesc(tool.description) || "";
+    el.append(makeIcon(tool), name, sub, desc);
     bindCard(el, tool);
     grid.appendChild(el);
   });
@@ -956,10 +983,10 @@ function renderDiscoverResults(rows) {
     const card = document.createElement("article");
     card.className = "repo-card";
     const h = document.createElement("h3");
-    h.textContent = repo.repo;
+    h.textContent = `${repo.owner} / ${repo.repo}`;
     const owner = document.createElement("div");
     owner.className = "owner";
-    owner.textContent = `${repo.owner} · ${repo.stars || 0} stars${repo.license ? ` · ${repo.license}` : ""}`;
+    owner.textContent = `${repo.owner} · ★ ${repo.stars || 0}${repo.license ? ` · ${repo.license}` : ""}`;
     const desc = document.createElement("p");
     desc.className = "hint";
     desc.textContent = repo.description || "No description";
@@ -987,10 +1014,17 @@ function renderDiscoverResults(rows) {
     src.className = "ghost";
     src.textContent = "Source zip";
     src.addEventListener("click", () => loadAssets(card, repo, rel, true));
+    actions.className = "repo-actions";
     actions.append(rel, src);
+    const body = document.createElement("div");
+    body.className = "repo-body";
+    body.append(h, owner, desc, meta);
+    const row = document.createElement("div");
+    row.className = "repo-row";
+    row.append(body, actions);
     const assets = document.createElement("div");
     assets.className = "asset-list";
-    card.append(h, owner, desc, meta, actions, assets);
+    card.append(row, assets);
     host.appendChild(card);
   });
 }

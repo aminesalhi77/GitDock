@@ -863,6 +863,9 @@ fn inspect_dir(path: &Path, opts: &ScanOptions, dirs: &mut HashMap<PathBuf, DirI
                         info.github_from_text.push(pair);
                     }
                 }
+                if info.icon_path.is_none() {
+                    info.icon_path = readme_logo(path, &text);
+                }
             }
             break;
         }
@@ -946,14 +949,26 @@ pub const ICON_CANDIDATES: &[&str] = &[
     "assets/icon.svg",
     "assets/logo.png",
     "assets/logo.svg",
+    "assets/images/logo.png",
     "app-icon.png",
     "src-tauri/icons/icon.png",
     "public/icon.png",
+    "public/logo.png",
+    "static/logo.png",
+    "static/icon.png",
+    "images/logo.png",
+    "img/logo.png",
     "docs/logo.png",
+    "docs/images/logo.png",
+    "branding/logo.png",
+    "media/logo.png",
     "icon.png",
     "icon.svg",
     "logo.png",
     "logo.svg",
+    "logo.jpg",
+    "logo.jpeg",
+    "logo.webp",
 ];
 
 const BLOCKED_ICON_COMPONENTS: &[&str] = &[
@@ -969,7 +984,152 @@ pub fn resolve_repo_icon(dir: &Path) -> Option<PathBuf> {
             return Some(p);
         }
     }
+    if let Some(p) = named_logo_in_tree(dir) {
+        return Some(p);
+    }
     desktop_icons_in_dir(dir)
+}
+
+fn logo_name_score(name: &str) -> Option<u8> {
+    let n = name.to_ascii_lowercase();
+    if n.contains("screenshot")
+        || n.contains("banner")
+        || n.contains("social")
+        || n.contains("og-image")
+        || n.contains("cover")
+        || n.contains("preview")
+    {
+        return None;
+    }
+    if n.contains("logo") {
+        Some(0)
+    } else if n.contains("icon") || n.contains("favicon") {
+        Some(1)
+    } else if n.contains("mark") || n.contains("brand") {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+fn named_logo_in_tree(dir: &Path) -> Option<PathBuf> {
+    const FOLDERS: &[&str] = &[
+        "",
+        "static",
+        "assets",
+        "images",
+        "img",
+        "docs",
+        "public",
+        "media",
+        "branding",
+        "logo",
+        "icons",
+        "images/logo",
+    ];
+    let mut ranked: Vec<(u8, PathBuf)> = Vec::new();
+    for folder in FOLDERS {
+        let base = if folder.is_empty() {
+            dir.to_path_buf()
+        } else {
+            dir.join(folder)
+        };
+        let Ok(rd) = fs::read_dir(&base) else {
+            continue;
+        };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if !p.is_file() || !icon_path_allowed(&p, dir) {
+                continue;
+            }
+            let name = ent.file_name().to_string_lossy().into_owned();
+            if let Some(score) = logo_name_score(&name) {
+                ranked.push((score, p));
+            }
+        }
+    }
+    ranked.sort_by_key(|x| x.0);
+    ranked.into_iter().next().map(|x| x.1)
+}
+
+fn push_local_image(out: &mut Vec<String>, raw: &str) {
+    let u = raw
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    if u.is_empty()
+        || u.starts_with("http://")
+        || u.starts_with("https://")
+        || u.starts_with("data:")
+        || u.starts_with("//")
+    {
+        return;
+    }
+    let lower = u.to_ascii_lowercase();
+    if !(lower.ends_with(".png")
+        || lower.ends_with(".svg")
+        || lower.ends_with(".ico")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp"))
+    {
+        return;
+    }
+    out.push(u.trim_start_matches("./").to_string());
+}
+
+fn extract_local_image_refs(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("](") {
+        let after = &rest[i + 2..];
+        match after.find(')') {
+            Some(end) => {
+                push_local_image(&mut out, &after[..end]);
+                rest = &after[end + 1..];
+            }
+            None => break,
+        }
+    }
+    for token in ["src=\"", "src='"] {
+        let quote = token.chars().last().unwrap();
+        let mut search = text;
+        while let Some(i) = search.find(token) {
+            let after = &search[i + token.len()..];
+            match after.find(quote) {
+                Some(end) => {
+                    push_local_image(&mut out, &after[..end]);
+                    search = &after[end + 1..];
+                }
+                None => break,
+            }
+        }
+    }
+    out
+}
+
+fn readme_logo(dir: &Path, text: &str) -> Option<PathBuf> {
+    let mut ranked: Vec<(u8, PathBuf)> = Vec::new();
+    for rel in extract_local_image_refs(text) {
+        let p = dir.join(rel);
+        if !p.is_file() || !icon_path_allowed(&p, dir) {
+            continue;
+        }
+        let name = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let Some(score) = logo_name_score(&name) else {
+            continue;
+        };
+        ranked.push((score, p));
+    }
+    ranked.sort_by_key(|x| x.0);
+    ranked.into_iter().next().map(|x| x.1)
 }
 
 fn desktop_icons_in_dir(dir: &Path) -> Option<PathBuf> {
@@ -1040,7 +1200,7 @@ pub fn icon_path_allowed(icon: &Path, tool_path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !matches!(ext.as_str(), "png" | "svg" | "ico") {
+    if !matches!(ext.as_str(), "png" | "svg" | "ico" | "jpg" | "jpeg" | "webp") {
         return false;
     }
     let root = if tool_path.is_dir() {
@@ -1679,6 +1839,20 @@ mod tests {
         let from_repo = resolve_repo_icon(&desk_dir).expect("desktop fallback");
         assert!(from_repo.ends_with("mark.png"), "{from_repo:?}");
         assert!(resolve_desktop_icon(&desk_dir.join("app.desktop"), "../.ssh/id.png").is_none());
+        let readme_dir = dir.join("readme-logo");
+        fs::create_dir_all(readme_dir.join("static")).unwrap();
+        fs::write(readme_dir.join("static").join("subfinder-logo.png"), b"logo").unwrap();
+        let from_md = readme_logo(
+            &readme_dir,
+            "<h1><img src=\"static/subfinder-logo.png\"></h1>\n",
+        )
+        .expect("readme img");
+        assert!(
+            from_md.ends_with("subfinder-logo.png"),
+            "{from_md:?}"
+        );
+        let named = named_logo_in_tree(&readme_dir).expect("named");
+        assert!(named.ends_with("subfinder-logo.png"), "{named:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
