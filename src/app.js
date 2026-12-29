@@ -1,4 +1,5 @@
 /* GitDock UI — no framework. */
+const BUILD = "0.1.1";
 const ICONS = {
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
   list: '<svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
@@ -48,12 +49,22 @@ const state = {
   paletteIndex: 0,
   paletteHits: [],
   config: { include_unknown_executables: false, github_metadata: false, github_only: true, include_other_git: false, include_local_apps: false, theme: "system", accent: "terracotta", scan_roots: [], download_dir: null, github_token: "" },
+  pane: "grid",
   discoverOpen: false,
   discoverChip: "all",
   discoverHits: [],
   lastDownload: null,
   dlTimer: null,
 };
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function onClick(id, fn) {
+  const n = el(id);
+  if (n) n.addEventListener("click", fn);
+}
 
 function mountIcons(root = document) {
   root.querySelectorAll(".ico[data-icon]").forEach((el) => {
@@ -144,8 +155,10 @@ function persistTheme(theme) {
 function applyView(view) {
   state.view = view === "list" ? "list" : "grid";
   writeView(state.view);
-  document.getElementById("viewGrid").classList.toggle("active", state.view === "grid");
-  document.getElementById("viewList").classList.toggle("active", state.view === "list");
+  const g = el("viewGrid");
+  const l = el("viewList");
+  if (g) g.classList.toggle("active", state.view === "grid");
+  if (l) l.classList.toggle("active", state.view === "list");
   renderGrid();
 }
 
@@ -342,26 +355,19 @@ function filterToolList(all, filter, q) {
 
 function applyNavFilter(filter) {
   state.filter = filter || "all";
-  state.discoverOpen = false;
-  const panel = document.getElementById("discover");
-  if (panel) panel.classList.add("hidden");
-  const disc = document.getElementById("discoverNav");
-  if (disc) disc.classList.remove("active");
-  document.querySelectorAll("#nav button[data-filter]").forEach((b) => {
-    b.classList.toggle("active", b.getAttribute("data-filter") === state.filter);
-  });
   state.tools = filterToolList(state.allTools, state.filter, state.query);
   updateCounts(state.allTools);
-  renderGrid();
+  setPane("grid");
   renderDetail();
   loadTools();
 }
 
 function renderEmpty() {
-  const empty = document.getElementById("empty");
-  const rootsEl = document.getElementById("emptyRoots");
-  const label = document.getElementById("emptyRootsLabel");
-  const configure = document.getElementById("emptyConfigure");
+  const empty = el("empty");
+  const rootsEl = el("emptyRoots");
+  const label = el("emptyRootsLabel");
+  const configure = el("emptyConfigure");
+  if (!empty) return;
   empty.classList.remove("hidden");
   const titles = {
     favorites: ["No favorites", "Star a tool from the detail panel or the context menu."],
@@ -373,26 +379,32 @@ function renderEmpty() {
     repos: ["No repos", "GitHub clones under your scan roots appear here."],
   };
   const scanning = state.lastStatus && state.lastStatus.status === "scanning";
+  const title = el("emptyTitle");
+  const body = el("emptyBody");
   if (titles[state.filter]) {
-    document.getElementById("emptyTitle").textContent = titles[state.filter][0];
-    document.getElementById("emptyBody").textContent = titles[state.filter][1];
-    rootsEl.classList.add("hidden");
-    label.classList.add("hidden");
-    configure.classList.add("hidden");
+    if (title) title.textContent = titles[state.filter][0];
+    if (body) body.textContent = titles[state.filter][1];
+    if (rootsEl) rootsEl.classList.add("hidden");
+    if (label) label.classList.add("hidden");
+    if (configure) configure.classList.add("hidden");
     return;
   }
   const githubOnly = state.config.github_only !== false;
-  document.getElementById("emptyTitle").textContent = scanning
-    ? "Scanning…"
-    : (githubOnly ? "No GitHub tools yet" : "No tools yet");
-  document.getElementById("emptyBody").textContent = scanning
-    ? "GitDock is reading metadata under these folders. Nothing is executed during a scan."
-    : (githubOnly
-      ? "GitDock lists GitHub clones (folders with a .git remote on github.com), linked releases, and Discover downloads. Turn on Local in the top bar or disable GitHub repos only in Settings to include other apps."
-      : "GitDock looks through these folders for GitHub clones, AppImages, scripts, and desktop entries.");
+  if (title) {
+    title.textContent = scanning
+      ? "Scanning…"
+      : (githubOnly ? "No GitHub tools yet" : "No tools yet");
+  }
+  if (body) {
+    body.textContent = scanning
+      ? "GitDock is reading metadata under these folders. Nothing is executed during a scan."
+      : (githubOnly
+        ? "GitDock lists GitHub clones (folders with a .git remote on github.com), linked releases, and Discover downloads. Turn on Local in the top bar or disable GitHub repos only in Settings to include other apps."
+        : "GitDock looks through these folders for GitHub clones, AppImages, scripts, and desktop entries.");
+  }
   const roots = scanRoots();
-  rootsEl.innerHTML = "";
-  if (roots.length) {
+  if (rootsEl) rootsEl.innerHTML = "";
+  if (rootsEl && roots.length) {
     roots.forEach((r) => {
       const li = document.createElement("li");
       const path = document.createElement("span");
@@ -404,12 +416,12 @@ function renderEmpty() {
       rootsEl.appendChild(li);
     });
     rootsEl.classList.remove("hidden");
-    label.classList.remove("hidden");
+    if (label) label.classList.remove("hidden");
   } else {
-    rootsEl.classList.add("hidden");
-    label.classList.add("hidden");
+    if (rootsEl) rootsEl.classList.add("hidden");
+    if (label) label.classList.add("hidden");
   }
-  configure.classList.remove("hidden");
+  if (configure) configure.classList.remove("hidden");
 }
 
 function bindCard(el, tool) {
@@ -489,12 +501,13 @@ function metaBits(tool) {
 }
 
 function renderGrid() {
-  const grid = document.getElementById("grid");
-  const empty = document.getElementById("empty");
+  const grid = el("grid");
+  const empty = el("empty");
+  if (!grid || !empty) return;
   if (!Array.isArray(state.tools)) state.tools = [];
   grid.innerHTML = "";
   grid.className = state.view === "list" ? "list" : "grid";
-  if (state.discoverOpen) {
+  if (state.pane === "discover" || state.pane === "settings") {
     grid.classList.add("hidden");
     empty.classList.add("hidden");
     return;
@@ -782,6 +795,12 @@ async function loadStatus() {
 
 async function rescan() {
   try {
+    const st = el("statusText");
+    if (st) st.textContent = "Scanning…";
+    const dot = document.querySelector(".status .dot");
+    if (dot) dot.className = "dot scanning";
+    state.lastStatus = Object.assign({}, state.lastStatus || {}, { status: "scanning", message: "Scanning…" });
+    if (state.pane === "grid") renderEmpty();
     await invokeCmd("scan_now");
     await pollUntilIdle();
   } catch (err) {
@@ -825,27 +844,39 @@ function hideRate() {
   if (banner) banner.classList.add("hidden");
 }
 
-function setDiscoverOpen(on) {
-  state.discoverOpen = !!on;
-  const panel = document.getElementById("discover");
-  const grid = document.getElementById("grid");
-  const empty = document.getElementById("empty");
-  const nav = document.getElementById("discoverNav");
-  if (panel) panel.classList.toggle("hidden", !state.discoverOpen);
-  if (grid) grid.classList.toggle("hidden", state.discoverOpen);
-  if (empty && state.discoverOpen) empty.classList.add("hidden");
-  if (nav) nav.classList.toggle("active", state.discoverOpen);
-  document.querySelectorAll("#nav button[data-filter]").forEach((b) => {
-    if (state.discoverOpen) b.classList.remove("active");
-  });
-  if (!state.discoverOpen) {
-    document.querySelectorAll("#nav button[data-filter]").forEach((b) => {
-      b.classList.toggle("active", b.getAttribute("data-filter") === state.filter);
-    });
-    renderGrid();
-  } else if (!state.discoverHits.length) {
-    renderDiscoverResults([]);
+function setPane(name) {
+  state.pane = name || "grid";
+  state.discoverOpen = state.pane === "discover";
+  const show = (id, on) => {
+    const n = el(id);
+    if (n) n.classList.toggle("hidden", !on);
+  };
+  show("discover", state.pane === "discover");
+  show("settingsView", state.pane === "settings");
+  const grid = el("grid");
+  const empty = el("empty");
+  if (state.pane === "settings") {
+    try { fillSettings(); } catch (e) { showError(e.message || String(e)); }
   }
+  if (state.pane === "grid") {
+    renderGrid();
+  } else {
+    if (grid) grid.classList.add("hidden");
+    if (empty) empty.classList.add("hidden");
+  }
+  document.querySelectorAll("#nav button").forEach((b) => {
+    const nav = b.getAttribute("data-nav");
+    const filter = b.getAttribute("data-filter");
+    if (nav) b.classList.toggle("active", nav === state.pane);
+    else b.classList.toggle("active", state.pane === "grid" && filter === state.filter);
+  });
+  const sb = el("settingsBtn");
+  if (sb) sb.classList.toggle("active", state.pane === "settings");
+  if (state.pane === "discover" && !state.discoverHits.length) renderDiscoverResults([]);
+}
+
+function setDiscoverOpen(on) {
+  setPane(on ? "discover" : "grid");
 }
 
 function renderAccentSwatches() {
@@ -1092,28 +1123,25 @@ async function setShowLocal(show) {
 }
 
 function fillSettings() {
-  document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
-  document.getElementById("optGithub").checked = !!state.config.github_metadata;
-  const other = document.getElementById("optOtherGit");
-  if (other) other.checked = !!state.config.include_other_git;
-  const localApps = document.getElementById("optLocalApps");
-  if (localApps) localApps.checked = !!state.config.include_local_apps;
+  const setCheck = (id, v) => { const n = el(id); if (n) n.checked = !!v; };
+  const setVal = (id, v) => { const n = el(id); if (n) n.value = v || ""; };
+  setCheck("optUnknown", state.config.include_unknown_executables);
+  setCheck("optGithub", state.config.github_metadata);
+  setCheck("optOtherGit", state.config.include_other_git);
+  setCheck("optLocalApps", state.config.include_local_apps);
   applyLocalToggle();
   const roots = scanRoots();
-  document.getElementById("optRoots").value = (state.config.scan_roots && state.config.scan_roots.length
+  setVal("optRoots", (state.config.scan_roots && state.config.scan_roots.length
     ? state.config.scan_roots
-    : roots).join("\n");
-  const dl = document.getElementById("optDownloadDir");
-  if (dl) dl.value = state.config.download_dir || "";
-  const tok = document.getElementById("optToken");
-  if (tok) tok.value = state.config.github_token || "";
+    : roots).join("\n"));
+  setVal("optDownloadDir", state.config.download_dir);
+  setVal("optToken", state.config.github_token);
   renderAccentSwatches();
 }
 
 function openSettings() {
-  fillSettings();
-  document.getElementById("settings").classList.remove("hidden");
-  const roots = document.getElementById("optRoots");
+  setPane("settings");
+  const roots = el("optRoots");
   if (roots) roots.focus();
 }
 
@@ -1137,24 +1165,23 @@ async function loadConfig() {
 }
 
 async function saveConfig() {
-  state.config.include_unknown_executables = document.getElementById("optUnknown").checked;
-  state.config.github_metadata = document.getElementById("optGithub").checked;
-  const only = document.getElementById("optGithubOnly");
-  const showLocal = document.getElementById("optShowLocal");
+  const checked = (id) => { const n = el(id); return !!(n && n.checked); };
+  state.config.include_unknown_executables = checked("optUnknown");
+  state.config.github_metadata = checked("optGithub");
+  const only = el("optGithubOnly");
+  const showLocal = el("optShowLocal");
   if (only) state.config.github_only = !!only.checked;
   else state.config.github_only = !(showLocal && showLocal.checked);
-  const other = document.getElementById("optOtherGit");
-  state.config.include_other_git = !!(other && other.checked);
-  const localApps = document.getElementById("optLocalApps");
-  state.config.include_local_apps = !!(localApps && localApps.checked);
+  state.config.include_other_git = checked("optOtherGit");
+  state.config.include_local_apps = checked("optLocalApps");
   applyLocalToggle();
-  state.config.scan_roots = document.getElementById("optRoots").value
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const dl = document.getElementById("optDownloadDir");
+  const rootsEl = el("optRoots");
+  state.config.scan_roots = rootsEl
+    ? rootsEl.value.split("\n").map((s) => s.trim()).filter(Boolean)
+    : (state.config.scan_roots || []);
+  const dl = el("optDownloadDir");
   state.config.download_dir = dl && dl.value.trim() ? dl.value.trim() : null;
-  const tok = document.getElementById("optToken");
+  const tok = el("optToken");
   state.config.github_token = tok ? tok.value.trim() : (state.config.github_token || "");
   const accent = state.config.accent || readStoredAccent() || "terracotta";
   state.config.accent = accent;
@@ -1162,8 +1189,8 @@ async function saveConfig() {
   applyAccent(accent);
   try {
     await invokeCmd("save_config", { config: state.config });
-    document.getElementById("settings").classList.add("hidden");
     toast("Settings saved");
+    setPane("grid");
     await rescan();
   } catch (err) {
     showError(`Could not save settings: ${err.message || err}`);
@@ -1253,63 +1280,77 @@ async function boot() {
 }
 
 function bind() {
+  document.documentElement.setAttribute("data-js", "1");
+  const stamp = el("buildStamp");
+  if (stamp) stamp.textContent = `v${BUILD} · Local GitHub tools`;
   mountIcons();
-  const nav = document.getElementById("nav");
+  const nav = el("nav");
   if (nav) {
     nav.addEventListener("click", (ev) => {
       const btn = ev.target.closest("button");
       if (!btn || !nav.contains(btn)) return;
       ev.preventDefault();
       ev.stopPropagation();
-      if (btn.id === "discoverNav" || btn.getAttribute("data-nav") === "discover") {
-        setDiscoverOpen(true);
+      const dest = btn.getAttribute("data-nav");
+      if (dest === "discover" || btn.id === "discoverNav") {
+        setPane("discover");
+        return;
+      }
+      if (dest === "settings" || btn.id === "settingsNav") {
+        openSettings();
         return;
       }
       const filter = btn.getAttribute("data-filter");
       if (filter) applyNavFilter(filter);
     });
   }
-  const search = document.getElementById("search");
-  search.addEventListener("input", () => {
-    state.query = search.value;
-    state.tools = filterToolList(state.allTools, state.filter, state.query);
-    renderGrid();
-    loadTools();
-  });
-  document.getElementById("rescan").onclick = rescan;
-  document.getElementById("emptyRescan").onclick = rescan;
-  document.getElementById("emptyConfigure").onclick = openSettings;
-  document.getElementById("themeBtn").onclick = toggleTheme;
-  document.getElementById("updatesBtn").onclick = checkUpdates;
-  document.getElementById("settingsBtn").onclick = openSettings;
-  document.getElementById("settingsClose").onclick = () => document.getElementById("settings").classList.add("hidden");
-  document.getElementById("settingsSave").onclick = saveConfig;
+  const search = el("search");
+  if (search) {
+    search.addEventListener("input", () => {
+      state.query = search.value;
+      state.tools = filterToolList(state.allTools, state.filter, state.query);
+      renderGrid();
+      loadTools();
+    });
+  }
+  onClick("rescan", rescan);
+  onClick("emptyRescan", rescan);
+  onClick("emptyConfigure", openSettings);
+  onClick("themeBtn", toggleTheme);
+  onClick("updatesBtn", checkUpdates);
+  onClick("settingsBtn", openSettings);
+  onClick("settingsClose", () => setPane("grid"));
+  onClick("settingsSave", saveConfig);
   const localBtn = document.getElementById("localToolsBtn");
   if (localBtn) {
     localBtn.onclick = () => setShowLocal(state.config.github_only !== false);
   }
-  const form = document.getElementById("discoverForm");
+  const form = el("discoverForm");
   if (form) form.addEventListener("submit", runDiscoverSearch);
-  document.getElementById("discoverChips").addEventListener("click", (ev) => {
-    const chip = ev.target.closest("button[data-chip]");
-    if (!chip) return;
-    state.discoverChip = chip.getAttribute("data-chip");
-    document.querySelectorAll("#discoverChips button").forEach((b) => b.classList.toggle("active", b === chip));
-  });
-  document.getElementById("rateDismiss").onclick = hideRate;
-  document.getElementById("dlCancel").onclick = () => {
+  const chips = el("discoverChips");
+  if (chips) {
+    chips.addEventListener("click", (ev) => {
+      const chip = ev.target.closest("button[data-chip]");
+      if (!chip) return;
+      state.discoverChip = chip.getAttribute("data-chip");
+      chips.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === chip));
+    });
+  }
+  onClick("rateDismiss", hideRate);
+  onClick("dlCancel", () => {
     invokeCmd("cancel_download").then(() => toast("Cancel requested")).catch((e) => showError(e.message));
-  };
-  document.getElementById("dlRetry").onclick = () => {
+  });
+  onClick("dlRetry", () => {
     if (state.lastDownload) beginDownload(state.lastDownload);
-  };
-  document.getElementById("errorDismiss").onclick = clearError;
-  document.getElementById("viewGrid").onclick = () => applyView("grid");
-  document.getElementById("viewList").onclick = () => applyView("list");
-  document.getElementById("closeDetail").onclick = () => { state.selected = null; renderDetail(); renderGrid(); };
-  document.getElementById("modalCancel").onclick = () => document.getElementById("modal").classList.add("hidden");
-  document.getElementById("modalOk").onclick = confirmLaunch;
-  document.getElementById("paletteInput").addEventListener("input", () => {
+  });
+  onClick("errorDismiss", clearError);
+  onClick("viewGrid", () => applyView("grid"));
+  onClick("viewList", () => applyView("list"));
+  onClick("closeDetail", () => { state.selected = null; renderDetail(); renderGrid(); });
+  onClick("modalCancel", () => { const m = el("modal"); if (m) m.classList.add("hidden"); });
+  onClick("modalOk", confirmLaunch);
+  const palIn = el("paletteInput");
+  if (palIn) palIn.addEventListener("input", () => {
     state.paletteIndex = 0;
     renderPalette();
   });
@@ -1350,18 +1391,18 @@ function bind() {
         return;
       }
     }
-    if (ev.key === "/" && document.activeElement !== search && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT") {
+    if (ev.key === "/" && search && document.activeElement !== search && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT") {
       ev.preventDefault();
       search.focus();
     }
     if (ev.key === "Escape") {
       hideMenu();
       closePalette();
-      document.getElementById("modal").classList.add("hidden");
-      document.getElementById("settings").classList.add("hidden");
-      if (state.discoverOpen) setDiscoverOpen(false);
+      const modal = el("modal");
+      if (modal) modal.classList.add("hidden");
+      if (state.pane !== "grid") setPane("grid");
       state.selected = null;
-      search.blur();
+      if (search) search.blur();
       renderDetail();
       renderGrid();
     }
@@ -1371,6 +1412,13 @@ function bind() {
   });
 }
 
-bind();
-boot();
-setInterval(loadStatus, 4000);
+try {
+  bind();
+  boot().catch((e) => showError(e && e.message ? e.message : String(e)));
+  setInterval(loadStatus, 4000);
+} catch (e) {
+  const banner = el("errorBanner");
+  const text = el("errorText");
+  if (text) text.textContent = String(e);
+  if (banner) banner.classList.remove("hidden");
+}
