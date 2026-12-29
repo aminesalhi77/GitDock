@@ -19,4 +19,4 @@ pub use error::{Error, Result};
 pub use index::ToolIndex;
 pub use scan::{scan, ScanOptions};
 pub use service::{AppState, ScanStatus};
-pub use tool::{LaunchMode, Tool, ToolKind};
+pub use tool::{detect_runtime, mark_duplicates, LaunchMode, Runtime, Tool, ToolKind};

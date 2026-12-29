@@ -93,10 +93,16 @@ pub fn shortcut_ps_command(link: &Path, tool: &Tool) -> String {
     } else {
         (argv[0].clone(), argv[1..].join(" "))
     };
-    let workdir = Path::new(&tool.path)
-        .parent()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| ".".into());
+    let workdir = tool
+        .working_dir
+        .clone()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            Path::new(&tool.path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ".".into())
+        });
     format!(
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut({}); $s.TargetPath = {}; $s.Arguments = {}; $s.WorkingDirectory = {}; $s.WindowStyle = 1; $s.Save()",
         ps_quote(&link.to_string_lossy()),
@@ -134,15 +140,21 @@ fn create_shortcut(link: &Path, tool: &Tool) -> Result<()> {
 
 pub fn bat_launcher(tool: &Tool) -> String {
     let argv = split_exec(&tool.launch_command);
+    let cd = tool
+        .working_dir
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(|p| format!("cd /d \"{p}\"\r\n"))
+        .unwrap_or_default();
     if argv.is_empty() {
-        format!("@echo off\r\nstart \"\" \"{}\"\r\n", tool.path)
+        format!("@echo off\r\n{cd}start \"\" \"{}\"\r\n", tool.path)
     } else {
         let rest = argv
             .iter()
             .map(|a| format!("\"{a}\""))
             .collect::<Vec<_>>()
             .join(" ");
-        format!("@echo off\r\nstart \"\" {rest}\r\n")
+        format!("@echo off\r\n{cd}start \"\" {rest}\r\n")
     }
 }
 
@@ -219,6 +231,7 @@ mod tests {
             tags: vec![],
             last_seen: "2020-01-01T00:00:00Z".into(),
             source_scan_root: r"C:\Tools".into(),
+            ..Tool::default()
         }
     }
 

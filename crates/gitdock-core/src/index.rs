@@ -27,6 +27,10 @@ pub struct UserOverride {
     pub favorite: Option<bool>,
     pub trusted: Option<bool>,
     pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+    #[serde(default)]
+    pub env_vars: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl ToolIndex {
@@ -116,6 +120,24 @@ impl ToolIndex {
         }
     }
 
+    pub fn set_launch_opts(
+        &mut self,
+        id: &str,
+        working_dir: Option<String>,
+        env_vars: std::collections::BTreeMap<String, String>,
+    ) -> bool {
+        let over = self.overrides.entry(id.to_string()).or_default();
+        over.working_dir = working_dir.clone();
+        over.env_vars = Some(env_vars.clone());
+        if let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) {
+            tool.working_dir = working_dir.filter(|s| !s.is_empty());
+            tool.env_vars = env_vars;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn forget(&mut self, id: &str) -> bool {
         let before = self.tools.len();
         self.tools.retain(|t| t.id != id);
@@ -145,6 +167,12 @@ fn apply_override(tool: &mut Tool, over: &UserOverride) {
     if let Some(tags) = &over.tags {
         tool.tags = tags.clone();
     }
+    if let Some(wd) = &over.working_dir {
+        tool.working_dir = if wd.is_empty() { None } else { Some(wd.clone()) };
+    }
+    if let Some(env) = &over.env_vars {
+        tool.env_vars = env.clone();
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +199,7 @@ mod tests {
             tags: vec![],
             last_seen: "2020-01-01T00:00:00Z".into(),
             source_scan_root: "/tmp".into(),
+            ..Tool::default()
         }
     }
 
@@ -187,6 +216,25 @@ mod tests {
         idx.upsert_scanned(vec![again]);
         assert!(idx.get("a").unwrap().favorite);
         assert_eq!(idx.get("a").unwrap().last_seen, "2021-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn launch_opts_round_trip() {
+        let mut idx = ToolIndex {
+            version: 1,
+            ..ToolIndex::default()
+        };
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("FOO".into(), "bar".into());
+        assert!(idx.set_launch_opts("a", Some("/work".into()), env.clone()));
+        let t = idx.get("a").unwrap();
+        assert_eq!(t.working_dir.as_deref(), Some("/work"));
+        assert_eq!(t.env_vars.get("FOO").map(String::as_str), Some("bar"));
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        let t = idx.get("a").unwrap();
+        assert_eq!(t.working_dir.as_deref(), Some("/work"));
+        assert_eq!(t.env_vars.get("FOO").map(String::as_str), Some("bar"));
     }
 
     #[test]

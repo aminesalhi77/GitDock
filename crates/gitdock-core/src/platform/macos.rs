@@ -114,6 +114,13 @@ fn sh_quote(s: &str) -> String {
 }
 
 fn launch_script(tool: &Tool) -> String {
+    let mut prelude = String::new();
+    if let Some(wd) = tool.working_dir.as_ref().filter(|s| !s.is_empty()) {
+        prelude.push_str(&format!("cd {}\n", sh_quote(wd)));
+    }
+    for (k, v) in &tool.env_vars {
+        prelude.push_str(&format!("export {k}={}\n", sh_quote(v)));
+    }
     let argv = split_exec(&tool.launch_command);
     let body = if argv.is_empty() {
         format!("open {}\n", sh_quote(&tool.path))
@@ -124,7 +131,7 @@ fn launch_script(tool: &Tool) -> String {
         let joined = argv.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ");
         format!("exec {joined}\n")
     };
-    format!("#!/bin/sh\n{body}")
+    format!("#!/bin/sh\n{prelude}{body}")
 }
 
 fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
@@ -204,6 +211,7 @@ mod tests {
             tags: vec![],
             last_seen: "2020-01-01T00:00:00Z".into(),
             source_scan_root: "/Applications".into(),
+            ..Tool::default()
         }
     }
 

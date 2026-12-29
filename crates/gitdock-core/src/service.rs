@@ -10,9 +10,11 @@ use crate::desktop::create_desktop_icon;
 use crate::error::{Error, Result};
 use crate::github::fetch_repo_meta;
 use crate::index::ToolIndex;
-use crate::launch::{launch, open_folder, open_readme_or_github, open_url};
+use crate::launch::{
+    launch, open_folder, open_in_editor, open_readme_or_github, open_url, repo_has_remote_updates,
+};
 use crate::scan::{scan, ScanOptions};
-use crate::tool::{LaunchMode, Tool, ToolKind};
+use crate::tool::{mark_duplicates, LaunchMode, Tool, ToolKind};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanStatus {
@@ -89,7 +91,9 @@ impl AppState {
 
     pub fn list_tools(&self, q: &str, filter: &str) -> Vec<Tool> {
         let idx = self.index.lock().unwrap();
-        filter_tools(&idx.tools, q, filter)
+        let mut tools = idx.tools.clone();
+        mark_duplicates(&mut tools);
+        filter_tools(&tools, q, filter)
     }
 
     pub fn effective_roots(&self) -> Vec<String> {
@@ -254,6 +258,56 @@ impl AppState {
         }
     }
 
+    pub fn open_editor_id(&self, id: &str) -> Result<()> {
+        let tool = self.tool(id)?;
+        open_in_editor(&tool)
+    }
+
+    pub fn set_launch_opts(
+        &self,
+        id: &str,
+        working_dir: Option<String>,
+        env_vars: std::collections::BTreeMap<String, String>,
+    ) -> Result<()> {
+        let mut idx = self.index.lock().unwrap();
+        if idx.set_launch_opts(id, working_dir, env_vars) {
+            let _ = idx.save();
+            Ok(())
+        } else {
+            Err(Error::new("unknown tool"))
+        }
+    }
+
+    /// Optional network check. Never runs scanned binaries; only `git fetch --dry-run`.
+    pub fn check_updates(&self) -> Result<usize> {
+        let tools = self.index.lock().unwrap().tools.clone();
+        let mut marked = 0usize;
+        for t in tools {
+            let path = PathBuf::from(&t.path);
+            let repo = if path.is_dir() && path.join(".git").exists() {
+                path
+            } else {
+                match path.parent() {
+                    Some(p) if p.join(".git").exists() => p.to_path_buf(),
+                    _ => continue,
+                }
+            };
+            if !repo_has_remote_updates(&repo) {
+                continue;
+            }
+            let mut idx = self.index.lock().unwrap();
+            let mut tags = idx.get(&t.id).map(|x| x.tags.clone()).unwrap_or_default();
+            if !tags.iter().any(|x| x == "needs-update") {
+                tags.push("needs-update".into());
+                if idx.set_tags(&t.id, tags) {
+                    marked += 1;
+                }
+            }
+        }
+        let _ = self.index.lock().unwrap().save();
+        Ok(marked)
+    }
+
     pub fn get_config(&self) -> AppConfig {
         self.config.lock().unwrap().clone()
     }
@@ -317,6 +371,8 @@ pub fn filter_tools(tools: &[Tool], q: &str, filter: &str) -> Vec<Tool> {
         out.retain(|t| {
             fuzzy_match(&t.name, &ql)
                 || fuzzy_match(&t.path, &ql)
+                || fuzzy_match(t.runtime.as_str(), &ql)
+                || t.github_key().is_some_and(|k| fuzzy_match(&k, &ql))
                 || t.tags.iter().any(|tag| fuzzy_match(tag, &ql))
         });
     }

@@ -1,11 +1,15 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum ToolKind {
     Repo,
     Appimage,
     Script,
+    #[default]
     Binary,
     DesktopEntry,
 }
@@ -28,9 +32,10 @@ impl std::fmt::Display for ToolKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum LaunchMode {
+    #[default]
     Gui,
     Terminal,
 }
@@ -41,6 +46,55 @@ impl LaunchMode {
             Self::Gui => "gui",
             Self::Terminal => "terminal",
         }
+    }
+}
+
+/// Language / runtime used for fallback icons and pills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runtime {
+    Rust,
+    Python,
+    Node,
+    Go,
+    Shell,
+    Appimage,
+    DesktopEntry,
+    #[default]
+    Binary,
+}
+
+impl Runtime {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::Python => "python",
+            Self::Node => "node",
+            Self::Go => "go",
+            Self::Shell => "shell",
+            Self::Appimage => "appimage",
+            Self::DesktopEntry => "desktop-entry",
+            Self::Binary => "binary",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rust => "Rust",
+            Self::Python => "Python",
+            Self::Node => "Node",
+            Self::Go => "Go",
+            Self::Shell => "Shell",
+            Self::Appimage => "AppImage",
+            Self::DesktopEntry => "Desktop",
+            Self::Binary => "CLI",
+        }
+    }
+}
+
+impl std::fmt::Display for Runtime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -63,6 +117,47 @@ pub struct Tool {
     pub tags: Vec<String>,
     pub last_seen: String,
     pub source_scan_root: String,
+    #[serde(default)]
+    pub runtime: Runtime,
+    /// Number of indexed tools that share the same GitHub owner/repo. 1 = unique.
+    #[serde(default = "default_clone_count")]
+    pub clone_count: u32,
+    #[serde(default)]
+    pub working_dir: Option<String>,
+    #[serde(default)]
+    pub env_vars: BTreeMap<String, String>,
+}
+
+fn default_clone_count() -> u32 {
+    1
+}
+
+impl Default for Tool {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            path: String::new(),
+            kind: ToolKind::Binary,
+            github_owner: None,
+            github_repo: None,
+            remote_url: None,
+            description: None,
+            icon_path: None,
+            launch_command: String::new(),
+            launch_mode: LaunchMode::Gui,
+            confidence_score: 0.0,
+            trusted: true,
+            favorite: false,
+            tags: Vec::new(),
+            last_seen: String::new(),
+            source_scan_root: String::new(),
+            runtime: Runtime::Binary,
+            clone_count: 1,
+            working_dir: None,
+            env_vars: BTreeMap::new(),
+        }
+    }
 }
 
 impl Tool {
@@ -73,8 +168,91 @@ impl Tool {
         }
     }
 
+    pub fn github_key(&self) -> Option<String> {
+        match (&self.github_owner, &self.github_repo) {
+            (Some(o), Some(r)) if !o.is_empty() && !r.is_empty() => Some(format!("{o}/{r}")),
+            _ => None,
+        }
+    }
+
     pub fn is_low_confidence(&self) -> bool {
         self.confidence_score < 0.4
+    }
+}
+
+/// Infer runtime from kind, shebang, and sibling manifests. Read-only.
+pub fn detect_runtime(kind: ToolKind, path: &Path) -> Runtime {
+    match kind {
+        ToolKind::Appimage => return Runtime::Appimage,
+        ToolKind::DesktopEntry => return Runtime::DesktopEntry,
+        _ => {}
+    }
+    let dir = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    if dir.join("Cargo.toml").is_file() {
+        return Runtime::Rust;
+    }
+    if dir.join("go.mod").is_file() {
+        return Runtime::Go;
+    }
+    if dir.join("package.json").is_file() {
+        return Runtime::Node;
+    }
+    if dir.join("pyproject.toml").is_file()
+        || dir.join("requirements.txt").is_file()
+        || dir.join("setup.py").is_file()
+    {
+        return Runtime::Python;
+    }
+    if kind == ToolKind::Script {
+        if let Some(rt) = runtime_from_shebang(path) {
+            return rt;
+        }
+        return Runtime::Shell;
+    }
+    Runtime::Binary
+}
+
+pub fn runtime_from_shebang(path: &Path) -> Option<Runtime> {
+    use std::fs::File;
+    use std::io::Read;
+    let mut buf = [0u8; 160];
+    let mut f = File::open(path).ok()?;
+    let n = f.read(&mut buf).ok()?;
+    let text = std::str::from_utf8(&buf[..n]).ok()?;
+    let line = text.lines().next()?.trim();
+    if !line.starts_with("#!") {
+        return None;
+    }
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("python") {
+        Some(Runtime::Python)
+    } else if lower.contains("node") || lower.contains("nodejs") {
+        Some(Runtime::Node)
+    } else if lower.contains("bash") || lower.contains("/sh") || lower.ends_with(" sh") {
+        Some(Runtime::Shell)
+    } else {
+        Some(Runtime::Shell)
+    }
+}
+
+/// Count tools that share `github_owner/github_repo` and write `clone_count`.
+pub fn mark_duplicates(tools: &mut [Tool]) {
+    use std::collections::HashMap;
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    for t in tools.iter() {
+        if let Some(key) = t.github_key() {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    for t in tools.iter_mut() {
+        t.clone_count = t
+            .github_key()
+            .and_then(|k| counts.get(&k).copied())
+            .unwrap_or(1);
     }
 }
 
@@ -86,3 +264,71 @@ pub const CONFIDENCE_MED_MANIFEST: f64 = 0.65;
 pub const CONFIDENCE_MED_BUILD: f64 = 0.60;
 pub const CONFIDENCE_MED_SCRIPT: f64 = 0.62;
 pub const CONFIDENCE_LOW: f64 = 0.25;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn tmp() -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("gitdock-runtime-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn runtime_from_cargo_toml() {
+        let dir = tmp();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname=\"x\"\n").unwrap();
+        assert_eq!(detect_runtime(ToolKind::Repo, &dir), Runtime::Rust);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runtime_from_python_shebang() {
+        let dir = tmp();
+        let p = dir.join("run");
+        fs::write(&p, "#!/usr/bin/env python3\nprint(1)\n").unwrap();
+        assert_eq!(runtime_from_shebang(&p), Some(Runtime::Python));
+        assert_eq!(detect_runtime(ToolKind::Script, &p), Runtime::Python);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_grouping_by_github_key() {
+        let a = Tool {
+            id: "a".into(),
+            name: "a".into(),
+            path: "/tmp/a".into(),
+            github_owner: Some("acme".into()),
+            github_repo: Some("hello".into()),
+            ..Tool::default()
+        };
+        let b = Tool {
+            id: "b".into(),
+            name: "b".into(),
+            path: "/opt/a".into(),
+            github_owner: Some("acme".into()),
+            github_repo: Some("hello".into()),
+            ..Tool::default()
+        };
+        let c = Tool {
+            id: "c".into(),
+            name: "c".into(),
+            path: "/tmp/c".into(),
+            github_owner: Some("acme".into()),
+            github_repo: Some("other".into()),
+            ..Tool::default()
+        };
+        let mut tools = vec![a, b, c];
+        mark_duplicates(&mut tools);
+        assert_eq!(tools[0].clone_count, 2);
+        assert_eq!(tools[1].clone_count, 2);
+        assert_eq!(tools[2].clone_count, 1);
+    }
+}

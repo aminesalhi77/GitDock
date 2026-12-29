@@ -151,7 +151,37 @@ mod tests {
             parse_github_remote("ssh://git@github.com/acme/tools"),
             Some(("acme".into(), "tools".into()))
         );
+        assert_eq!(
+            parse_github_remote("git+ssh://git@github.com/acme/tools.git"),
+            Some(("acme".into(), "tools".into()))
+        );
+        assert_eq!(
+            parse_github_remote("git+https://github.com/acme/tools.git"),
+            Some(("acme".into(), "tools".into()))
+        );
         assert_eq!(parse_github_remote("https://gitlab.com/acme/tools"), None);
+    }
+
+    #[test]
+    fn parses_manifest_repository_fields() {
+        let cargo = r#"
+[package]
+repository = "https://github.com/acme/tools.git"
+"#;
+        assert_eq!(
+            find_github_in_text(cargo),
+            vec![("acme".to_string(), "tools".to_string())]
+        );
+        let pkg = r#"{"repository":"git@github.com:acme/tools.git"}"#;
+        assert_eq!(
+            find_github_in_text(pkg),
+            vec![("acme".to_string(), "tools".to_string())]
+        );
+        let gomod = "module example.com/x\n// https://github.com/acme/tools\n";
+        assert_eq!(
+            find_github_in_text(gomod),
+            vec![("acme".to_string(), "tools".to_string())]
+        );
     }
 
     #[test]

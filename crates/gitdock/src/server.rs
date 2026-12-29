@@ -172,6 +172,17 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
             }
         }),
         ("POST", "/api/forget") => map_id(body, |id, _| map_err(state.forget(id))),
+        ("POST", "/api/open-editor") => map_id(body, |id, _| map_err(state.open_editor_id(id))),
+        ("POST", "/api/check-updates") => match state.check_updates() {
+            Ok(n) => json_ok(json!({"ok": true, "marked": n})),
+            Err(e) => json_err(500, e.message()),
+        },
+        ("POST", "/api/launch-opts") => map_id(body, |id, extra| {
+            match state.set_launch_opts(id, extra.working_dir, extra.env_vars.unwrap_or_default()) {
+                Ok(()) => json_ok(json!({"ok": true})),
+                Err(e) => json_err(404, e.message()),
+            }
+        }),
         ("POST", "/api/open-folder") => map_id(body, |id, _| map_err(state.open_folder_id(id))),
         ("POST", "/api/open-readme") => map_id(body, |id, _| map_err(state.open_readme_id(id))),
         ("POST", "/api/open-github") => map_id(body, |id, _| map_err(state.open_github_id(id))),
@@ -197,6 +208,10 @@ struct IdBody {
     favorite: Option<bool>,
     #[serde(default)]
     trusted: Option<bool>,
+    #[serde(default)]
+    working_dir: Option<String>,
+    #[serde(default)]
+    env_vars: Option<std::collections::BTreeMap<String, String>>,
 }
 
 fn map_id(
