@@ -1,0 +1,32 @@
+[package]
+name = "gitdock-app"
+version = "0.1.0"
+description = "GitDock desktop launcher"
+authors = ["GitDock Contributors"]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/aminesalhi77/GitDock"
+
+[workspace]
+
+[[bin]]
+name = "gitdock-app"
+path = "src/main.rs"
+
+[lib]
+name = "gitdock_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+gitdock-core = { path = "../crates/gitdock-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[features]
+default = []
+watch = ["gitdock-core/watch"]
+github-meta = ["gitdock-core/github-meta"]

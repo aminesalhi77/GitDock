@@ -172,3 +172,34 @@ fn fixture_detects_expected_tiers_and_skips_excludes() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn scans_dot_local_bin_from_home_root() {
+    let home = unique_home();
+    write(
+        &home.join(".local/bin/README.md"),
+        "https://github.com/acme/localbin\n",
+    );
+    make_exec(
+        home.join(".local/bin/localbin").as_path(),
+        b"#!/bin/sh\necho local\n",
+    );
+    write(&home.join(".cache/secret.sh"), "#!/bin/sh\necho no\n");
+    make_exec(home.join(".cache/secret.sh").as_path(), b"#!/bin/sh\necho no\n");
+
+    let opts = ScanOptions {
+        roots: vec![home.clone()],
+        include_unknown_executables: false,
+        ..ScanOptions::default()
+    };
+    let tools = scan(&opts);
+    assert!(
+        tools.iter().any(|t| t.path.contains(".local/bin") || t.name == "localbin"),
+        "expected ~/.local/bin tool, got {tools:?}"
+    );
+    assert!(
+        tools.iter().all(|t| !t.path.contains(".cache")),
+        "must not index .cache"
+    );
+    let _ = fs::remove_dir_all(&home);
+}

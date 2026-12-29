@@ -27,7 +27,7 @@ fn default_theme() -> String {
 }
 
 fn default_bind() -> String {
-    "0.0.0.0:4781".into()
+    "127.0.0.1:4781".into()
 }
 
 impl Default for AppConfig {

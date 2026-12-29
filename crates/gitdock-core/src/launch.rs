@@ -25,12 +25,27 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
     }
 
     match tool.kind {
-        ToolKind::Appimage => launch_appimage(tool),
+        ToolKind::Appimage => {
+            #[cfg(target_os = "linux")]
+            {
+                launch_appimage(tool)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                launch_direct(tool)
+            }
+        }
         ToolKind::Repo if tool.launch_command.trim().is_empty() => open_readme_or_github(tool),
-        _ => match tool.launch_mode {
-            LaunchMode::Terminal => launch_in_terminal(tool),
-            LaunchMode::Gui => launch_direct(tool),
-        },
+        _ => {
+            if tool.path.ends_with(".app") && tool.launch_mode == LaunchMode::Gui {
+                crate::platform::open_target(&tool.path)?;
+                return Ok(LaunchOutcome::Spawned);
+            }
+            match tool.launch_mode {
+                LaunchMode::Terminal => launch_in_terminal(tool),
+                LaunchMode::Gui => launch_direct(tool),
+            }
+        }
     }
 }
 
@@ -70,6 +85,7 @@ fn launch_direct(tool: &Tool) -> Result<LaunchOutcome> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn launch_appimage(tool: &Tool) -> Result<LaunchOutcome> {
     let argv = split_exec(&tool.launch_command);
     let path = argv
@@ -133,53 +149,20 @@ fn launch_in_terminal(tool: &Tool) -> Result<LaunchOutcome> {
     if argv.is_empty() {
         return Err(Error::new("empty launch command"));
     }
-    let term = resolve_terminal().ok_or_else(|| {
+    let (program, args) = crate::platform::resolve_terminal().ok_or_else(|| {
         Error::new(
-            "no terminal emulator found (tried $TERMINAL, x-terminal-emulator, gnome-terminal, konsole, alacritty, kitty, xterm)",
+            "no terminal emulator found (tried $TERMINAL, then the platform fallback list)",
         )
     })?;
-    let mut cmd = Command::new(&term.program);
-    cmd.args(&term.args);
+    let mut cmd = Command::new(&program);
+    cmd.args(&args);
     cmd.args(&argv);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     cmd.spawn()
-        .map_err(|e| Error::new(format!("failed to open terminal {}: {e}", term.program)))?;
+        .map_err(|e| Error::new(format!("failed to open terminal {program}: {e}")))?;
     Ok(LaunchOutcome::Spawned)
-}
-
-struct Terminal {
-    program: String,
-    args: Vec<String>,
-}
-
-fn resolve_terminal() -> Option<Terminal> {
-    if let Ok(t) = std::env::var("TERMINAL") {
-        if !t.is_empty() && command_exists(&t) {
-            return Some(Terminal {
-                program: t,
-                args: vec!["-e".into()],
-            });
-        }
-    }
-    const CANDIDATES: &[(&str, &[&str])] = &[
-        ("x-terminal-emulator", &["-e"]),
-        ("gnome-terminal", &["--"]),
-        ("konsole", &["-e"]),
-        ("alacritty", &["-e"]),
-        ("kitty", &[]),
-        ("xterm", &["-e"]),
-    ];
-    for (name, args) in CANDIDATES {
-        if command_exists(name) {
-            return Some(Terminal {
-                program: (*name).into(),
-                args: args.iter().map(|s| (*s).to_string()).collect(),
-            });
-        }
-    }
-    None
 }
 
 pub fn command_exists(name: &str) -> bool {
@@ -198,32 +181,11 @@ pub fn command_exists(name: &str) -> bool {
 }
 
 pub fn open_path(path: &Path) -> Result<()> {
-    open_with_xdg(&path.to_string_lossy())
+    crate::platform::open_target(&path.to_string_lossy())
 }
 
 pub fn open_url(url: &str) -> Result<()> {
-    open_with_xdg(url)
-}
-
-fn open_with_xdg(target: &str) -> Result<()> {
-    for prog in ["xdg-open", "gio", "firefox", "chromium"] {
-        if !command_exists(prog) {
-            continue;
-        }
-        let mut cmd = Command::new(prog);
-        if prog == "gio" {
-            cmd.args(["open", target]);
-        } else {
-            cmd.arg(target);
-        }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if cmd.spawn().is_ok() {
-            return Ok(());
-        }
-    }
-    Err(Error::new(format!("could not open {target}")))
+    crate::platform::open_target(url)
 }
 
 pub fn open_readme_or_github(tool: &Tool) -> Result<LaunchOutcome> {

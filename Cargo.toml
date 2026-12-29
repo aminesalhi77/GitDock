@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/gitdock-core", "crates/gitdock"]
+exclude = ["src-tauri"]
 resolver = "2"
 
 [workspace.package]

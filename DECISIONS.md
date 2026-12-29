@@ -1,36 +1,34 @@
 # Decisions
 
-## UI framework: embedded HTTP UI (not Tauri, not egui)
+## UI framework: Tauri v2 (Phase 10)
 
-Tauri v2 cannot be built here: webkit2gtk/GTK development headers are absent and the system package network is blocked. egui/eframe would meet the single-binary goal but pulls a 100+ crate windowing/GPU tree (winit, glutin/wgpu, arboard, …) that cannot be fetched from crates.io.
+GitDock is a Tauri v2 desktop app (`src-tauri/`, frontend in `src/`). Core logic stays in `crates/gitdock-core` and is exposed as `#[tauri::command]` handlers. The previous localhost HTTP UI is kept only as an optional CLI (`gitdock serve`, default bind `127.0.0.1:4781`).
 
-GitDock is therefore a single Rust binary that serves a first-party HTML/CSS/JS icon-grid UI over `std::net::TcpListener` and opens it with `xdg-open`. The visual bar in Section 7 is implemented in CSS (warm-neutral palette, 8px spacing, 12px radius, Lucide-style inline SVG, 150ms ease-out). Runtime has no Node dependency. Do not switch frameworks without a new entry in this file.
+Tauri was chosen over egui because the existing icon-grid CSS already met the visual bar, and Tauri v2 is the requested cross-platform shell (Windows / macOS / Linux). `src-tauri` is **not** a member of the library workspace: `cargo test` at the repo root stays offline against `vendor/`. GitHub Actions removes `.cargo/config.toml` so the Tauri crate graph resolves from crates.io.
+
+Local Linux linking still needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev`, `librsvg2-dev`, `libappindicator3-dev`). This sandbox cannot `apt-get` those packages (deb.debian.org is blocked) and cannot fetch crates.io, so `npx tauri build` is expected to fail here and succeed on `ubuntu-latest` / `macos-latest` / `windows-latest`.
+
+Pacman is a first-class `tauri-cli` 2.13 bundle target (`deb`, `rpm`, `pacman`, `appimage` on Linux).
 
 ## Crate budget and vendoring
 
-crates.io, index.crates.io, and static.crates.io are blocked in this environment (TLS reset). rustup’s dist host is also blocked. The compiler/std/clippy/rustfmt were obtained from the npm registry packages `@rustbin/rustc-1.88.0-x86_64-unknown-linux-gnu`, `@rustbin/cargo-1.88.0-x86_64-unknown-linux-gnu`, `@rustbin/rust-std-1.88.0-x86_64-unknown-linux-gnu`, `@rustbin/clippy-1.88.0-x86_64-unknown-linux-gnu`, and `@rustbin/rustfmt-1.88.0-x86_64-unknown-linux-gnu`.
-
-Cargo is configured for a directory source under `vendor/` (cloned from GitHub). Only `serde` and `serde_json` (plus their compile-time closure) are external crates. Everything else uses `std`:
+crates.io is blocked in the implementation sandbox. The library workspace vendors `serde` / `serde_json` only. Everything else in `gitdock-core` uses `std`. The Tauri crate (`tauri` 2) is a dependency of `src-tauri` alone.
 
 | Concern | Decision |
 | --- | --- |
-| Directory walking | Hand-written walk with mandatory excludes, 50 MiB read cap, symlink depth ≤ 1, hidden-dir skip, 8-level / 100k-entry caps |
-| Git config | Small INI parser in `git.rs` (no gix-config / git2) |
-| SQLite index | JSON document store at `$XDG_DATA_HOME/gitdock/index.json` with upsert-by-id, prune-missing, and user overrides. rusqlite is not vendored because it needs `cc` + the sqlite amalgamation and crates.io |
-| Errors | Local `Error` type (no thiserror/anyhow) |
-| Time | Civil date from Unix seconds (no chrono) |
-| Paths | `$HOME` / XDG env vars (no dirs crate) |
-| notify | `watch` cargo feature enables mtime polling with debounce; Access-only reads that do not change mtime are ignored |
-| GitHub metadata | Opt-in; uses the `curl` binary against `api.github.com` only (owner/repo in the URL). Never sends local paths or file contents. No reqwest/TLS crate |
-| Desktop entries | Hand-written Freedesktop files |
+| Directory walking | Hand-written walk; hidden dirs skipped except explicit roots such as `~/.local/bin`; also skip `Library/Caches` and `AppData/Local/Temp` |
+| Git config | Small INI parser in `git.rs` |
+| Index | JSON document store (not rusqlite) |
+| Desktop pin | Linux `.desktop`; macOS `.app` bundle; Windows `.lnk` via PowerShell COM (`.bat` fallback) |
+| GitHub metadata | Opt-in `curl` to `api.github.com` only |
 
 ## Scan policy extras
 
-Hidden directories under `$HOME` are skipped so `.cache`, `.npm`, `.rustup`, and similar trees do not hang the scan. Explicit extra roots still include `$HOME/.local/bin` and `$XDG_DATA_HOME/applications`. `.git` is never walked; `.git/config` is read as a single file. Directories named `vendor` are skipped so Cargo vendor trees (and this repo’s `vendor/`) are not indexed as tools.
+Hidden directories under `$HOME` are skipped so `.cache`, `.npm`, `.rustup` do not hang the scan, **except** allowed hidden roots (`~/.local/bin`, `~/.local/share/applications`). `.git` is never walked; `.git/config` is read as a single file. Directories named `vendor` are skipped.
 
 ## Launch / AppImage
 
-AppImages get `chmod +x` then a direct spawn. If the process exits immediately and stderr mentions FUSE, the error tells the user to install fuse3 rather than failing silently.
+AppImages (Linux) get `chmod +x` then a direct spawn. Missing FUSE is reported. macOS GUI `.app` uses `open -a`. Windows CLI uses `wt` / `powershell` / `cmd`.
 
 ## Identity
 

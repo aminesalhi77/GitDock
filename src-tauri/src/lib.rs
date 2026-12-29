@@ -1,0 +1,142 @@
+use std::sync::Arc;
+use std::thread;
+
+use gitdock_core::config::AppConfig;
+use gitdock_core::service::AppState;
+use gitdock_core::tool::Tool;
+
+#[tauri::command]
+fn list_tools(state: tauri::State<Arc<AppState>>, q: Option<String>, filter: Option<String>) -> Vec<Tool> {
+    state.list_tools(&q.unwrap_or_default(), &filter.unwrap_or_else(|| "all".into()))
+}
+
+#[tauri::command]
+fn get_status(state: tauri::State<Arc<AppState>>) -> gitdock_core::ScanStatus {
+    state.status()
+}
+
+#[tauri::command]
+fn get_config(state: tauri::State<Arc<AppState>>) -> AppConfig {
+    state.get_config()
+}
+
+#[tauri::command]
+fn save_config(state: tauri::State<Arc<AppState>>, config: AppConfig) -> Result<(), String> {
+    state.put_config(config).map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn scan_now(state: tauri::State<Arc<AppState>>) -> Result<(), String> {
+    state.start_scan();
+    Ok(())
+}
+
+#[tauri::command]
+fn launch_tool(state: tauri::State<Arc<AppState>>, id: String, confirm: bool) -> Result<(), String> {
+    state.launch_id(&id, confirm).map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn pin_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, String> {
+    state
+        .pin_id(&id)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn set_favorite(
+    state: tauri::State<Arc<AppState>>,
+    id: String,
+    favorite: Option<bool>,
+) -> Result<bool, String> {
+    state
+        .set_favorite(&id, favorite)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn forget_tool(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
+    state.forget(&id).map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn open_folder(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
+    state
+        .open_folder_id(&id)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn open_readme(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
+    state
+        .open_readme_id(&id)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn open_github(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), String> {
+    state
+        .open_github_id(&id)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+fn tool_icon(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, String> {
+    let (bytes, ctype) = state.icon_bytes(&id).map_err(|e| e.message().to_string())?;
+    Ok(format!("data:{ctype};base64,{}", b64(&bytes)))
+}
+
+fn b64(bytes: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i];
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(T[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < bytes.len() {
+            out.push(T[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let state = Arc::new(AppState::load());
+    {
+        let st = Arc::clone(&state);
+        thread::spawn(move || st.scan_blocking());
+    }
+    tauri::Builder::default()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            list_tools,
+            get_status,
+            get_config,
+            save_config,
+            scan_now,
+            launch_tool,
+            pin_tool,
+            set_favorite,
+            forget_tool,
+            open_folder,
+            open_readme,
+            open_github,
+            tool_icon
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running GitDock");
+}

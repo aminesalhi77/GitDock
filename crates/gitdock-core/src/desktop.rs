@@ -1,8 +1,6 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::paths::{applications_dir, desktop_dir};
 use crate::scan::split_exec;
 use crate::tool::{LaunchMode, Tool};
 
@@ -142,30 +140,12 @@ StartupNotify=false
 }
 
 pub fn desktop_file_path(tool: &Tool) -> PathBuf {
-    applications_dir().join(format!("gitdock-{}.desktop", slugify(&tool.name)))
+    crate::platform::linux::applications_dir()
+        .join(format!("gitdock-{}.desktop", slugify(&tool.name)))
 }
 
 pub fn create_desktop_icon(tool: &Tool, also_desktop: bool) -> Result<PathBuf> {
-    let dir = applications_dir();
-    fs::create_dir_all(&dir)?;
-    let path = desktop_file_path(tool);
-    let body = desktop_body(tool);
-    validate_desktop(&body)?;
-    fs::write(&path, body.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&path)?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms)?;
-    }
-    if also_desktop {
-        if let Some(desk) = desktop_dir() {
-            let dest = desk.join(path.file_name().unwrap_or_default());
-            let _ = fs::copy(&path, dest);
-        }
-    }
-    Ok(path)
+    crate::platform::pin_tool(tool, also_desktop)
 }
 
 pub fn validate_desktop(body: &str) -> Result<()> {

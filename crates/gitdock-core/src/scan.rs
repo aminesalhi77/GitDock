@@ -37,6 +37,8 @@ pub struct ScanOptions {
     pub max_symlink_depth: u32,
     pub max_depth: u32,
     pub max_entries: u64,
+    /// Hidden directories we still enter (e.g. ~/.local/bin).
+    pub allowed_hidden: Vec<PathBuf>,
 }
 
 impl Default for ScanOptions {
@@ -48,6 +50,7 @@ impl Default for ScanOptions {
             max_symlink_depth: SYMLINK_DEPTH_LIMIT,
             max_depth: MAX_DEPTH,
             max_entries: MAX_ENTRIES,
+            allowed_hidden: Vec::new(),
         }
     }
 }
@@ -65,6 +68,7 @@ struct DirInfo {
     binaries: Vec<PathBuf>,
     appimages: Vec<PathBuf>,
     desktops: Vec<PathBuf>,
+    app_bundles: Vec<PathBuf>,
     has_readme: bool,
 }
 
@@ -73,6 +77,21 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
     let mut dirs: HashMap<PathBuf, DirInfo> = HashMap::new();
     let mut entries: u64 = 0;
     let last_seen = now_iso8601();
+
+    let mut allowed = crate::platform::hidden_scan_roots();
+    allowed.extend(opts.allowed_hidden.iter().cloned());
+    for root in &opts.roots {
+        allowed.push(root.join(".local").join("bin"));
+        allowed.push(root.join(".local").join("share").join("applications"));
+        allowed.extend(root.ancestors().filter_map(|anc| {
+            let name = anc.file_name()?.to_str()?;
+            if name.starts_with('.') {
+                Some(anc.to_path_buf())
+            } else {
+                None
+            }
+        }));
+    }
 
     for root in &opts.roots {
         if !root.exists() {
@@ -84,6 +103,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             visited: &mut visited,
             dirs: &mut dirs,
             entries: &mut entries,
+            allowed: &allowed,
         };
         walk(&mut ctx, root, 0, 0);
     }
@@ -129,6 +149,45 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         };
         claimed_files.insert(path);
         tools.push(tool);
+    }
+
+    // macOS .app bundles
+    let mut bundle_list: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (dir, info) in &dirs {
+        for p in &info.app_bundles {
+            bundle_list.push((dir.clone(), p.clone()));
+        }
+    }
+    for (dir, path) in bundle_list {
+        let root = owning_root(&path, &opts.roots);
+        let name = file_stem_name(&path);
+        let (owner, repo, remote) = github_from_dir(dirs.get(&dir));
+        let mut tags = vec!["app".into()];
+        if owner.is_some() {
+            tags.push("github".into());
+        }
+        tools.push(Tool {
+            id: stable_id(ToolKind::Binary.as_str(), &path.to_string_lossy()),
+            name,
+            path: path.to_string_lossy().into_owned(),
+            kind: ToolKind::Binary,
+            github_owner: owner,
+            github_repo: repo,
+            remote_url: remote,
+            description: dirs.get(&dir).and_then(|d| d.description.clone()),
+            icon_path: dirs
+                .get(&dir)
+                .and_then(|d| d.icon_path.as_ref().map(|p| p.to_string_lossy().into_owned())),
+            launch_command: quote_if_needed(&path.to_string_lossy()),
+            launch_mode: LaunchMode::Gui,
+            confidence_score: CONFIDENCE_HIGH_DESKTOP,
+            trusted: true,
+            favorite: false,
+            tags,
+            last_seen: last_seen.clone(),
+            source_scan_root: root,
+        });
+        claimed_files.insert(path);
     }
 
     // .desktop entries with Exec pointing at an existing file.
@@ -428,6 +487,7 @@ struct WalkCtx<'a> {
     visited: &'a mut HashSet<PathBuf>,
     dirs: &'a mut HashMap<PathBuf, DirInfo>,
     entries: &'a mut u64,
+    allowed: &'a [PathBuf],
 }
 
 fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
@@ -452,6 +512,20 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
     }
 
     if md.file_type().is_dir() || (is_symlink && path.is_dir()) {
+        if path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("app"))
+        {
+            if let Some(parent) = path.parent() {
+                ctx.dirs
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .app_bundles
+                    .push(path.to_path_buf());
+            }
+            return;
+        }
         if is_excluded_dir(path) {
             // Still note .git on the parent without traversing.
             if path.file_name().and_then(|s| s.to_str()) == Some(".git") {
@@ -464,7 +538,7 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             }
             return;
         }
-        if should_skip_hidden(path, ctx.root) {
+        if should_skip_dir(path, ctx.root, ctx.allowed) {
             return;
         }
         inspect_dir(path, ctx.opts, ctx.dirs);
@@ -490,13 +564,19 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
     }
 }
 
-fn should_skip_hidden(path: &Path, root: &Path) -> bool {
+fn should_skip_dir(path: &Path, root: &Path, allowed: &[PathBuf]) -> bool {
     if path == root {
         return false;
     }
-    path.file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|name| name.starts_with('.'))
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let hidden = name.starts_with('.');
+    let bulky = matches!(name, "AppData" | "Library" | "Application Data");
+    if !hidden && !bulky {
+        return false;
+    }
+    !allowed
+        .iter()
+        .any(|a| a.starts_with(path) || path.starts_with(a))
 }
 
 fn is_excluded_dir(path: &Path) -> bool {
@@ -504,8 +584,16 @@ fn is_excluded_dir(path: &Path) -> bool {
         .components()
         .filter_map(|c| c.as_os_str().to_str())
         .collect();
+    for window in comps.windows(2) {
+        if window == ["Library", "Caches"] {
+            return true;
+        }
+    }
     for window in comps.windows(3) {
         if window == [".local", "share", "Trash"] {
+            return true;
+        }
+        if window == ["AppData", "Local", "Temp"] {
             return true;
         }
     }
@@ -607,7 +695,7 @@ fn record_file(path: &Path, _opts: &ScanOptions, dirs: &mut HashMap<PathBuf, Dir
         info.scripts.push(path.to_path_buf());
         return;
     }
-    if is_executable(path) && looks_like_elf(path) {
+    if is_executable(path) && looks_like_native_binary(path) {
         info.binaries.push(path.to_path_buf());
     }
 }
@@ -943,6 +1031,14 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 fn looks_like_script(path: &Path) -> bool {
+    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+        if matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "bat" | "cmd" | "ps1" | "sh"
+        ) {
+            return true;
+        }
+    }
     let mut buf = [0u8; 2];
     let Ok(mut f) = File::open(path) else {
         return false;
@@ -950,12 +1046,23 @@ fn looks_like_script(path: &Path) -> bool {
     matches!(f.read(&mut buf), Ok(2) if buf == *b"#!")
 }
 
-fn looks_like_elf(path: &Path) -> bool {
+fn looks_like_native_binary(path: &Path) -> bool {
     let mut buf = [0u8; 4];
     let Ok(mut f) = File::open(path) else {
         return false;
     };
-    matches!(f.read(&mut buf), Ok(4) if buf == *b"\x7fELF")
+    if f.read(&mut buf).ok() != Some(4) {
+        return false;
+    }
+    matches!(
+        &buf,
+        b"\x7fELF"
+            | [0xfe, 0xed, 0xfa, 0xce]
+            | [0xce, 0xfa, 0xed, 0xfe]
+            | [0xcf, 0xfa, 0xed, 0xfe]
+            | [0xfe, 0xed, 0xfa, 0xcf]
+            | [b'M', b'Z', _, _]
+    )
 }
 
 #[cfg(test)]
@@ -974,7 +1081,27 @@ mod tests {
             "/home/me/.local/share/Trash/files/x"
         )));
         assert!(is_excluded_path(Path::new("/home/me/proj/vendor/serde/src/lib.rs")));
+        assert!(is_excluded_path(Path::new(
+            "/Users/me/Library/Caches/com.foo/tmp"
+        )));
+        assert!(is_excluded_path(Path::new(
+            "C:/Users/me/AppData/Local/Temp/x"
+        )));
         assert!(!is_excluded_path(Path::new("/home/me/proj/src/main.rs")));
+    }
+
+    #[test]
+    fn skip_hidden_except_allowed_local_bin() {
+        let home = Path::new("/home/me");
+        let allowed = [home.join(".local").join("bin")];
+        assert!(should_skip_dir(&home.join(".cache"), home, &allowed));
+        assert!(!should_skip_dir(&home.join(".local"), home, &allowed));
+        assert!(!should_skip_dir(
+            &home.join(".local").join("bin"),
+            home,
+            &allowed
+        ));
+        assert!(should_skip_dir(&home.join(".npm"), home, &allowed));
     }
 
     #[test]

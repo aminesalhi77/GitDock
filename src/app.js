@@ -40,7 +40,63 @@ function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
 }
 
-async function api(path, opts) {
+function isTauri() {
+  return !!(window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core));
+}
+
+async function invokeCmd(cmd, args = {}) {
+  if (isTauri()) {
+    const invoke = window.__TAURI__.core.invoke;
+    try {
+      return await invoke(cmd, args);
+    } catch (e) {
+      const msg = typeof e === "string" ? e : (e && e.message) || String(e);
+      const err = new Error(msg);
+      if (msg.indexOf("untrusted:") === 0 || msg.indexOf("confirmation") !== -1) err.status = 403;
+      if (msg === "unknown tool") err.status = 404;
+      throw err;
+    }
+  }
+  return httpInvoke(cmd, args);
+}
+
+async function httpInvoke(cmd, args) {
+  const json = (path, opts) => apiFetch(path, opts);
+  switch (cmd) {
+    case "list_tools":
+      return json(`/api/tools?q=${encodeURIComponent(args.q || "")}&filter=${encodeURIComponent(args.filter || "all")}`);
+    case "get_status":
+      return json("/api/status");
+    case "get_config":
+      return json("/api/config");
+    case "save_config":
+      return json("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args.config) });
+    case "scan_now":
+      return json("/api/scan", { method: "POST" });
+    case "launch_tool":
+      return json("/api/launch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, confirm: !!args.confirm }) });
+    case "pin_tool": {
+      const r = await json("/api/pin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
+      return r.path || r;
+    }
+    case "set_favorite":
+      return json("/api/favorite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, favorite: args.favorite }) });
+    case "forget_tool":
+      return json("/api/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
+    case "open_folder":
+      return json("/api/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
+    case "open_readme":
+      return json("/api/open-readme", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
+    case "open_github":
+      return json("/api/open-github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
+    case "tool_icon":
+      return `/api/icon?id=${encodeURIComponent(args.id)}`;
+    default:
+      throw new Error(`unknown command ${cmd}`);
+  }
+}
+
+async function apiFetch(path, opts) {
   const res = await fetch(path, opts);
   const text = await res.text();
   let data = null;
@@ -101,6 +157,7 @@ function renderGrid() {
       const img = document.createElement("img");
       img.alt = "";
       img.src = `/api/icon?id=${encodeURIComponent(tool.id)}`;
+      invokeCmd("tool_icon", { id: tool.id }).then((src) => { if (src) img.src = src; }).catch(() => {});
       img.addEventListener("error", () => { img.remove(); icon.textContent = initials(tool.name); });
       icon.appendChild(img);
     } else {
@@ -211,16 +268,21 @@ function hideMenu() {
 }
 
 async function post(name, tool, extra = {}) {
-  return api(`/api/${name}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id: tool.id, ...extra }),
-  });
+  const map = {
+    launch: "launch_tool",
+    pin: "pin_tool",
+    favorite: "set_favorite",
+    forget: "forget_tool",
+    "open-folder": "open_folder",
+    "open-readme": "open_readme",
+    "open-github": "open_github",
+  };
+  return invokeCmd(map[name] || name, { id: tool.id, ...extra });
 }
 
 async function tryLaunch(tool) {
   try {
-    await post("launch", tool, { confirm: false });
+    await invokeCmd("launch_tool", { id: tool.id, confirm: false });
   } catch (err) {
     if (err.status === 403) {
       state.pendingLaunch = tool;
@@ -237,7 +299,7 @@ async function confirmLaunch() {
   document.getElementById("modal").classList.add("hidden");
   if (!tool) return;
   try {
-    await post("launch", tool, { confirm: true });
+    await invokeCmd("launch_tool", { id: tool.id, confirm: true });
     await loadTools();
   } catch (err) {
     alert(err.message);
@@ -246,29 +308,28 @@ async function confirmLaunch() {
 
 async function pin(tool) {
   try {
-    const r = await post("pin", tool);
-    alert(`Desktop entry written to ${r.path}`);
+    const r = await invokeCmd("pin_tool", { id: tool.id });
+    const path = typeof r === "string" ? r : (r && r.path) || r;
+    alert(`Desktop entry written to ${path}`);
   } catch (err) {
     alert(err.message);
   }
 }
 
 async function favorite(tool) {
-  await post("favorite", tool);
+  await invokeCmd("set_favorite", { id: tool.id });
   await loadTools();
 }
 
 async function forget(tool) {
   if (!confirm(`Forget ${tool.name}? It will be hidden from future scans.`)) return;
-  await post("forget", tool);
+  await invokeCmd("forget_tool", { id: tool.id });
   state.selected = null;
   await loadTools();
 }
 
 async function loadTools() {
-  const q = encodeURIComponent(state.query);
-  const filter = encodeURIComponent(state.filter);
-  state.tools = await api(`/api/tools?q=${q}&filter=${filter}`);
+  state.tools = await invokeCmd("list_tools", { q: state.query, filter: state.filter });
   if (state.selected) {
     state.selected = state.tools.find((t) => t.id === state.selected.id) || null;
   }
@@ -277,14 +338,14 @@ async function loadTools() {
 }
 
 async function loadStatus() {
-  const s = await api("/api/status");
+  const s = await invokeCmd("get_status");
   const dot = document.querySelector(".status .dot");
   document.getElementById("statusText").textContent = s.message || s.status;
   dot.className = "dot " + (s.status || "idle");
 }
 
 async function rescan() {
-  await api("/api/scan", { method: "POST" });
+  await invokeCmd("scan_now");
   pollUntilIdle();
 }
 
@@ -302,7 +363,7 @@ async function pollUntilIdle() {
 
 async function loadConfig() {
   try {
-    state.config = await api("/api/config");
+    state.config = await invokeCmd("get_config");
     applyTheme(state.config.theme || "system");
     document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
     document.getElementById("optGithub").checked = !!state.config.github_metadata;
@@ -314,11 +375,7 @@ async function loadConfig() {
 async function saveConfig() {
   state.config.include_unknown_executables = document.getElementById("optUnknown").checked;
   state.config.github_metadata = document.getElementById("optGithub").checked;
-  await api("/api/config", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(state.config),
-  });
+  await invokeCmd("save_config", { config: state.config });
   document.getElementById("settings").classList.add("hidden");
   await rescan();
 }
@@ -328,11 +385,7 @@ function toggleTheme() {
   const next = cur === "dark" ? "light" : "dark";
   state.config.theme = next;
   applyTheme(next);
-  api("/api/config", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(state.config),
-  }).catch(() => {});
+  invokeCmd("save_config", { config: state.config }).catch(() => {});
 }
 
 function bind() {

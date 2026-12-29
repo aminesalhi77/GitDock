@@ -10,9 +10,10 @@ use gitdock_core::launch::launch;
 use gitdock_core::scan::{scan, ScanOptions};
 
 fn main() -> ExitCode {
-    let mut args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        args.push("serve".into());
+        print_help();
+        return ExitCode::SUCCESS;
     }
     match args[0].as_str() {
         "-h" | "--help" | "help" => {
@@ -44,13 +45,18 @@ fn print_help() {
         "\
 GitDock — Your local GitHub tools, docked and launchable.
 
+The desktop UI is the Tauri app (`npm run tauri dev` / the packaged installer).
+This binary is the CLI. `serve` is an optional localhost HTTP fallback.
+
 Usage:
-  gitdock [serve] [--bind ADDR] [--watch]
+  gitdock serve [--bind ADDR] [--watch]
   gitdock scan [--json] [--include-unknown]
   gitdock list
   gitdock launch <id> [--confirm]
   gitdock pin <id>
   gitdock forget <id>
+
+Default serve bind: 127.0.0.1:4781
 "
     );
 }

@@ -2,7 +2,47 @@
 
 **Your local GitHub tools, docked and launchable.**
 
-A Linux desktop application that scans the home directory, detects tools that came from GitHub, indexes them as launchable entries, shows them in a searchable icon grid, and pins them as desktop icons.
+A cross-platform desktop application that scans the home directory, detects tools that came from GitHub, indexes them as launchable entries, shows them in a searchable icon grid, and pins them as desktop / Start Menu / Applications entries.
+
+## Desktop app (Tauri v2)
+
+Requires Rust 1.88+, Node 20+, and platform WebView libraries.
+
+**Linux**
+
+```sh
+sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+npm install
+npm run tauri build
+```
+
+Installers: `.deb`, `.rpm`, `.pkg.tar.zst` (pacman), and AppImage.
+
+**macOS**
+
+```sh
+npm install
+npm run tauri build
+```
+
+Bundles: `.app` and `.dmg`.
+
+**Windows**
+
+```sh
+npm install
+npm run tauri build
+```
+
+Installers: `.msi` and NSIS `.exe`.
+
+Development:
+
+```sh
+npm run tauri dev
+```
+
+The UI talks to Rust through Tauri IPC (`invoke`), not HTTP.
 
 ## What it detects
 
@@ -14,6 +54,7 @@ GitDock never executes candidate files while scanning. It only reads metadata (w
 - A GitHub release extraction: README containing a GitHub URL plus an executable or AppImage
 - `*.AppImage` files
 - `.desktop` files whose `Exec=` points at a file that exists
+- macOS `.app` bundles
 
 **Medium confidence**
 
@@ -27,7 +68,7 @@ GitDock never executes candidate files while scanning. It only reads metadata (w
 
 Low-confidence items are **Untrusted**. They are hidden unless you enable *Include unknown executables* in Settings, and the first launch shows the exact command and asks for confirmation.
 
-Mandatory excludes: `.git/**` (config is read, objects are not walked), `node_modules`, `target`, `.venv`, `venv`, `__pycache__`, `.cache`, `.local/share/Trash`, `.DS_Store`. Symlinks are followed at most one hop.
+Mandatory excludes include `.git/**` (config is read, objects are not walked), `node_modules`, `target`, `.venv`, `venv`, `__pycache__`, `.cache`, `.local/share/Trash`, `.DS_Store`, `Library/Caches`, and `AppData/Local/Temp`. Hidden directories are skipped **except** explicit roots such as `~/.local/bin`. Symlinks are followed at most one hop.
 
 ## Safety
 
@@ -39,36 +80,39 @@ Mandatory excludes: `.git/**` (config is read, objects are not walked), `node_mo
 ## Launch behavior
 
 - GUI binaries and `.desktop` entries run directly.
-- CLI tools open `$TERMINAL`, then `x-terminal-emulator`, `gnome-terminal`, `konsole`, `alacritty`, `kitty`, or `xterm`.
+- CLI tools open `$TERMINAL`, then a platform fallback: Linux `x-terminal-emulator` / `gnome-terminal` / `konsole` / `alacritty` / `kitty` / `xterm`; macOS Terminal.app; Windows `wt` / PowerShell / `cmd`.
 - AppImages are marked executable and run; a missing FUSE layer is reported clearly.
 - A repo with no binary opens the README or the GitHub page.
+- macOS `.app` is opened with `open -a`.
 
-## Desktop icons
+## Pin to desktop
 
-*Create desktop icon* writes `~/.local/share/applications/gitdock-<slug>.desktop` (and copies it to `~/Desktop` when that directory exists). Entries follow the Freedesktop spec: `Type=Application`, quoted `Exec=` with escaped `%`, `Terminal=` for CLI tools, `Categories=Development;`.
+- **Linux:** `~/.local/share/applications/gitdock-<slug>.desktop` (copied to `~/Desktop` when that folder exists). Freedesktop `Exec=` quoting and `%` escaping.
+- **macOS:** `~/Applications/GitDock-<slug>.app` (optional Desktop copy).
+- **Windows:** Start Menu `.lnk` via `WScript.Shell` (batch-file fallback if PowerShell COM is unavailable).
 
-## Build
+## CLI (optional)
 
-Rust 1.88+ (edition 2021). Crates are vendored under `vendor/`; the build does not need crates.io.
+The library workspace builds offline from `vendor/`:
 
 ```sh
 source scripts/env.sh   # if cargo lives in ~/.cargo/bin
 cargo build --release
 cargo test
 cargo clippy -- -D warnings
-./target/release/gitdock
+./target/release/gitdock scan
+./target/release/gitdock serve --bind 127.0.0.1:4781
 ```
 
-The UI is served at `http://0.0.0.0:4781` by default (`gitdock serve --bind 127.0.0.1:4781` to restrict).
+`serve` is a localhost HTTP fallback of the same UI. It is not the desktop app.
 
 ```
 gitdock scan [--json] [--include-unknown]
 gitdock list
 gitdock launch <id> [--confirm]
 gitdock pin <id>
+gitdock serve [--bind 127.0.0.1:4781]
 ```
-
-Optional cargo features: `watch` (debounced mtime rescans), `github-meta` (same opt-in as Settings).
 
 ## License
 
