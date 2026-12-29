@@ -125,7 +125,8 @@ gitdock serve [--bind 127.0.0.1:4781]
 - Command palette (`Ctrl+K` / `Cmd+K`), `/` to search, grid or compact list
 - Per-tool working directory, Open in editor (`$EDITOR` then `code`), desktop pin with safe quoting
 - Light (`#F5F4F0`) and dark (`#14110e`) themes with persisted toggle
+- Custom tags, catalog import/export, prune missing tools, opt-in GitHub stars/release metadata
 
 ## License
 
-MIT OR Apache-2.0. See `LICENSE-MIT` and `LICENSE`.
+MIT OR Apache-2.0. See `LICENSE`, `LICENSE-MIT`, and `LICENSE-APACHE`.

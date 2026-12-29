@@ -170,6 +170,22 @@ async function httpInvoke(cmd, args) {
     }
     case "set_launch_opts":
       return json("/api/launch-opts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, working_dir: args.working_dir, env_vars: args.env_vars }) });
+    case "set_custom_tags":
+      return json("/api/tags", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, tags: args.tags }) });
+    case "export_catalog":
+      return json("/api/catalog");
+    case "import_catalog": {
+      const r = await json("/api/catalog", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ json: args.json }) });
+      return r;
+    }
+    case "prune_missing": {
+      const r = await json("/api/prune", { method: "POST" });
+      return typeof r === "number" ? r : (r && (r.removed ?? r));
+    }
+    case "refresh_metadata": {
+      const r = await json("/api/refresh-metadata", { method: "POST" });
+      return typeof r === "number" ? r : (r && (r.updated ?? r));
+    }
     case "tool_icon":
       return `/api/icon?id=${encodeURIComponent(args.id)}`;
     default:
@@ -238,6 +254,31 @@ function scanRoots() {
   if (state.lastStatus && state.lastStatus.roots && state.lastStatus.roots.length) return state.lastStatus.roots;
   if (state.config.scan_roots && state.config.scan_roots.length) return state.config.scan_roots;
   return [];
+}
+
+function customTagList(tool) {
+  if (tool.custom_tags && tool.custom_tags.length) return tool.custom_tags;
+  return [];
+}
+
+function renderTagNav() {
+  const host = document.getElementById("tagNav");
+  if (!host) return;
+  const tags = new Set();
+  (state.allTools || []).forEach((t) => customTagList(t).forEach((x) => tags.add(x)));
+  host.innerHTML = "";
+  Array.from(tags).sort().forEach((tag) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = tag;
+    if (state.filter === `tag:${tag}`) b.classList.add("active");
+    b.addEventListener("click", () => {
+      state.filter = `tag:${tag}`;
+      document.querySelectorAll("#nav button").forEach((x) => x.classList.remove("active"));
+      loadTools();
+    });
+    host.appendChild(b);
+  });
 }
 
 function updateCounts(all) {
@@ -452,10 +493,17 @@ function renderDetail() {
     <p>${escapeHtml(tool.description || "No description")}</p>
     <dl class="kv">
       <dt>GitHub</dt><dd>${gh}</dd>
+      <dt>Stars</dt><dd>${tool.github_stars != null ? escapeHtml(String(tool.github_stars)) : "—"}</dd>
+      <dt>Release</dt><dd>${escapeHtml(tool.github_release || "—")}</dd>
       <dt>Clones</dt><dd>${escapeHtml(clones)}</dd>
       <dt>Command</dt><dd>${escapeHtml(tool.launch_command || "(open README / folder)")}</dd>
       <dt>Confidence</dt><dd>${Number(tool.confidence_score).toFixed(2)}</dd>
     </dl>
+    <div class="tag-pills" id="dTags"></div>
+    <div class="tag-add">
+      <input id="dTagInput" type="text" maxlength="32" placeholder="Add tag" />
+      <button type="button" class="ghost" id="dTagAdd">Add</button>
+    </div>
     <label class="field">Working directory
       <input id="dWorkdir" type="text" value="${escapeHtml(tool.working_dir || "")}" placeholder="optional" />
     </label>
@@ -471,6 +519,37 @@ function renderDetail() {
   document.getElementById("dPin").onclick = () => pin(tool);
   document.getElementById("dFav").onclick = () => favorite(tool);
   document.getElementById("dEditor").onclick = () => editor(tool);
+  const tagsEl = document.getElementById("dTags");
+  customTagList(tool).forEach((tag) => {
+    const pill = document.createElement("span");
+    pill.className = "pill";
+    pill.appendChild(document.createTextNode(tag));
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "×";
+    rm.title = "Remove tag";
+    rm.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      saveTags(tool, customTagList(tool).filter((t) => t !== tag));
+    });
+    pill.appendChild(rm);
+    pill.addEventListener("click", () => {
+      state.filter = `tag:${tag}`;
+      document.querySelectorAll("#nav button").forEach((x) => x.classList.remove("active"));
+      loadTools();
+    });
+    tagsEl.appendChild(pill);
+  });
+  const addTag = () => {
+    const input = document.getElementById("dTagInput");
+    const next = customTagList(tool).concat([input.value.trim()]).filter(Boolean);
+    input.value = "";
+    saveTags(tool, next);
+  };
+  document.getElementById("dTagAdd").onclick = addTag;
+  document.getElementById("dTagInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); addTag(); }
+  });
   const wd = document.getElementById("dWorkdir");
   wd.addEventListener("change", () => {
     invokeCmd("set_launch_opts", { id: tool.id, working_dir: wd.value.trim() || null, env_vars: tool.env_vars || {} })
@@ -583,6 +662,74 @@ async function trust(tool) {
   }
 }
 
+async function saveTags(tool, tags) {
+  try {
+    await invokeCmd("set_custom_tags", { id: tool.id, tags });
+    toast("Tags saved");
+    await loadTools();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+function downloadText(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function exportCatalog() {
+  try {
+    const data = await invokeCmd("export_catalog");
+    const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    downloadText("gitdock-catalog.json", text);
+    toast("Catalog exported");
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function importCatalogFile(file) {
+  try {
+    const text = await file.text();
+    const report = await invokeCmd("import_catalog", { json: text });
+    const kept = (report && report.paths_kept_local) || 0;
+    const merged = (report && report.overrides_merged) || 0;
+    toast(`Imported: ${merged} overrides, ${kept} local paths kept`);
+    await loadConfig();
+    await loadTools();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function pruneMissing() {
+  try {
+    const n = await invokeCmd("prune_missing");
+    toast(`Pruned ${Number(n) || 0} missing tools`);
+    await loadTools();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+async function refreshMetadata() {
+  try {
+    if (!state.config.github_metadata) {
+      showError("Enable Fetch GitHub metadata in Settings, then Save.");
+      return;
+    }
+    toast("Refreshing GitHub metadata…");
+    const n = await invokeCmd("refresh_metadata");
+    toast(`Updated metadata for ${Number(n) || 0} repos`);
+    await loadTools();
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
 async function editor(tool) {
   try {
     await invokeCmd("open_editor", { id: tool.id });
@@ -613,6 +760,7 @@ async function loadTools() {
     state.tools = tools;
     state.allTools = all;
     updateCounts(all);
+    renderTagNav();
     if (state.selected) {
       state.selected = state.tools.find((t) => t.id === state.selected.id) || all.find((t) => t.id === state.selected.id) || null;
     }
@@ -822,6 +970,15 @@ function bind() {
   document.getElementById("settingsBtn").onclick = openSettings;
   document.getElementById("settingsClose").onclick = () => document.getElementById("settings").classList.add("hidden");
   document.getElementById("settingsSave").onclick = saveConfig;
+  document.getElementById("refreshMeta").onclick = refreshMetadata;
+  document.getElementById("exportCatalog").onclick = exportCatalog;
+  document.getElementById("importCatalogBtn").onclick = () => document.getElementById("importCatalogFile").click();
+  document.getElementById("importCatalogFile").addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (file) importCatalogFile(file);
+  });
+  document.getElementById("pruneMissing").onclick = pruneMissing;
   document.getElementById("errorDismiss").onclick = clearError;
   document.getElementById("viewGrid").onclick = () => applyView("grid");
   document.getElementById("viewList").onclick = () => applyView("list");

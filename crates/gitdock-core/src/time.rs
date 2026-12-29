@@ -1,11 +1,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn now_iso8601() -> String {
-    let secs = SystemTime::now()
+pub fn now_unix() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0);
-    unix_to_iso8601(secs)
+        .unwrap_or(0)
+}
+
+pub fn now_iso8601() -> String {
+    unix_to_iso8601(now_unix())
 }
 
 pub fn unix_to_iso8601(secs: u64) -> String {

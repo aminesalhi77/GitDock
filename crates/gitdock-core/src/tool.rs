@@ -126,6 +126,12 @@ pub struct Tool {
     pub working_dir: Option<String>,
     #[serde(default)]
     pub env_vars: BTreeMap<String, String>,
+    #[serde(default)]
+    pub custom_tags: Vec<String>,
+    #[serde(default)]
+    pub github_stars: Option<u64>,
+    #[serde(default)]
+    pub github_release: Option<String>,
 }
 
 fn default_clone_count() -> u32 {
@@ -156,6 +162,9 @@ impl Default for Tool {
             clone_count: 1,
             working_dir: None,
             env_vars: BTreeMap::new(),
+            custom_tags: Vec::new(),
+            github_stars: None,
+            github_release: None,
         }
     }
 }

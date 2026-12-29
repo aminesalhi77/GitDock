@@ -183,6 +183,38 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
                 Err(e) => json_err(404, e.message()),
             }
         }),
+        ("POST", "/api/tags") => map_id(body, |id, extra| {
+            match state.set_custom_tags(id, extra.tags.unwrap_or_default()) {
+                Ok(()) => json_ok(json!({"ok": true})),
+                Err(e) => json_err(404, e.message()),
+            }
+        }),
+        ("GET", "/api/catalog") => match state.export_catalog_json() {
+            Ok(s) => (200, "application/json", s.into_bytes()),
+            Err(e) => json_err(500, e.message()),
+        },
+        ("POST", "/api/catalog") => {
+            let json = std::str::from_utf8(body).unwrap_or("");
+            let payload = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v.get("json").and_then(|j| j.as_str()).map(str::to_string));
+            let text = payload.unwrap_or_else(|| json.to_string());
+            match state.import_catalog_json(&text) {
+                Ok(r) => match serde_json::to_vec(&r) {
+                    Ok(v) => (200, "application/json", v),
+                    Err(e) => json_err(500, &e.to_string()),
+                },
+                Err(e) => json_err(400, e.message()),
+            }
+        }
+        ("POST", "/api/prune") => match state.prune_missing_now() {
+            Ok(n) => json_ok(json!({"ok": true, "removed": n})),
+            Err(e) => json_err(500, e.message()),
+        },
+        ("POST", "/api/refresh-metadata") => match state.refresh_metadata() {
+            Ok(n) => json_ok(json!({"ok": true, "updated": n})),
+            Err(e) => json_err(400, e.message()),
+        },
         ("POST", "/api/open-folder") => map_id(body, |id, _| map_err(state.open_folder_id(id))),
         ("POST", "/api/open-readme") => map_id(body, |id, _| map_err(state.open_readme_id(id))),
         ("POST", "/api/open-github") => map_id(body, |id, _| map_err(state.open_github_id(id))),
@@ -212,6 +244,8 @@ struct IdBody {
     working_dir: Option<String>,
     #[serde(default)]
     env_vars: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
 }
 
 fn map_id(

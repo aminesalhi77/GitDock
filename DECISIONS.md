@@ -54,7 +54,11 @@ Light `#F5F4F0` / dark `#14110e`, 1px borders, Lucide-style inline SVG, orange o
 
 ## License (Phase 17)
 
-Dual-licensed MIT OR Apache-2.0.
+Dual-licensed MIT OR Apache-2.0 (`LICENSE` plus `LICENSE-MIT` and `LICENSE-APACHE`).
+
+## Catalog, tags, metadata (Phase 18)
+
+User tags live in `UserOverride.custom_tags` and survive rescan. Catalog JSON is a snapshot of overrides, forgotten ids, scan roots, and lightweight path entries; import unions roots/forgotten, merges overrides with local `Some` winning, and never replaces a path that still exists on disk. GitHub stars/release use a local cache (`github-meta.json`) and `curl` to public REST only after the Settings toggle and an explicit Refresh; rate limits abort the batch.
 
 ## Identity
 

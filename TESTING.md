@@ -65,3 +65,7 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Working directory in the detail panel is saved and used on launch
 - [ ] Light and dark themes cover palette, toasts, context menu, empty state, and detail
 - [ ] Toast appears for scan complete, favorites, and desktop icon
+- [ ] Add/remove custom tags in the detail panel; click a tag to filter
+- [ ] Export catalog JSON and import it without replacing an existing local path
+- [ ] Prune missing tools removes gone paths only
+- [ ] GitHub metadata stays off during scan; Refresh metadata fills stars/release when enabled

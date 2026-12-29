@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::AppConfig;
 use crate::desktop::create_desktop_icon;
 use crate::error::{Error, Result};
-use crate::github::fetch_repo_meta;
+use crate::catalog::{catalog_from_json, catalog_to_json, export_catalog, import_catalog, ImportReport};
+use crate::github::{refresh_repo, CachedRepo, GithubCache};
 use crate::index::ToolIndex;
 use crate::launch::{
     launch, open_folder, open_in_editor, open_readme_or_github, open_url, repo_has_remote_updates,
@@ -155,7 +156,7 @@ impl AppState {
         };
         let mut tools = scan(&opts);
         if github_meta {
-            enrich_github(&mut tools);
+            enrich_github(&mut tools, false);
         }
         let found = tools.len();
         {
@@ -308,6 +309,73 @@ impl AppState {
         Ok(marked)
     }
 
+    pub fn set_custom_tags(&self, id: &str, tags: Vec<String>) -> Result<()> {
+        let mut idx = self.index.lock().unwrap();
+        if idx.set_custom_tags(id, tags) {
+            let _ = idx.save();
+            Ok(())
+        } else {
+            Err(Error::new("unknown tool"))
+        }
+    }
+
+    pub fn export_catalog_json(&self) -> Result<String> {
+        let cfg = self.get_config();
+        let idx = self.index.lock().unwrap().clone();
+        catalog_to_json(&export_catalog(&cfg, &idx))
+    }
+
+    pub fn import_catalog_json(&self, json: &str) -> Result<ImportReport> {
+        let incoming = catalog_from_json(json)?;
+        let mut cfg = self.config.lock().unwrap();
+        let mut idx = self.index.lock().unwrap();
+        let report = import_catalog(&mut cfg, &mut idx, incoming);
+        cfg.save()?;
+        idx.save()?;
+        Ok(report)
+    }
+
+    pub fn prune_missing_now(&self) -> Result<usize> {
+        let mut idx = self.index.lock().unwrap();
+        let n = idx.prune_missing();
+        idx.save()?;
+        Ok(n)
+    }
+
+    pub fn refresh_metadata(&self) -> Result<usize> {
+        if !self.config.lock().unwrap().github_metadata {
+            return Err(Error::new(
+                "enable Fetch GitHub metadata in Settings first",
+            ));
+        }
+        let tools = self.index.lock().unwrap().tools.clone();
+        let mut cache = GithubCache::load();
+        let mut n = 0usize;
+        for t in tools {
+            let (Some(owner), Some(repo)) = (t.github_owner.clone(), t.github_repo.clone()) else {
+                continue;
+            };
+            match refresh_repo(&owner, &repo, &mut cache) {
+                Ok(entry) => {
+                    let mut idx = self.index.lock().unwrap();
+                    if let Some(tool) = idx.tools.iter_mut().find(|x| x.id == t.id) {
+                        apply_cached_meta(tool, &entry);
+                    }
+                    n += 1;
+                }
+                Err(e) if e.message().contains("rate limit") => {
+                    let _ = cache.save();
+                    let _ = self.index.lock().unwrap().save();
+                    return Err(e);
+                }
+                Err(_) => continue,
+            }
+        }
+        let _ = cache.save();
+        let _ = self.index.lock().unwrap().save();
+        Ok(n)
+    }
+
     pub fn get_config(&self) -> AppConfig {
         self.config.lock().unwrap().clone()
     }
@@ -362,6 +430,11 @@ pub fn filter_tools(tools: &[Tool], q: &str, filter: &str) -> Vec<Tool> {
             "repos" => t.kind == ToolKind::Repo,
             "untrusted" => !t.trusted,
             "needs-update" => t.tags.iter().any(|x| x == "needs-update"),
+            f if f.starts_with("tag:") => {
+                let tag = f[4..].trim();
+                t.custom_tags.iter().any(|x| x.eq_ignore_ascii_case(tag))
+                    || t.tags.iter().any(|x| x.eq_ignore_ascii_case(tag))
+            }
             _ => true,
         })
         .cloned()
@@ -397,22 +470,44 @@ pub fn fuzzy_match(hay: &str, needle: &str) -> bool {
     true
 }
 
-fn enrich_github(tools: &mut [Tool]) {
+fn apply_cached_meta(tool: &mut Tool, entry: &CachedRepo) {
+    if let Some(d) = &entry.description {
+        if !d.is_empty() {
+            tool.description = Some(d.clone());
+        }
+    }
+    if tool.remote_url.is_none() {
+        tool.remote_url = entry.html_url.clone();
+    }
+    tool.github_stars = entry.stars;
+    tool.github_release = entry.latest_release.clone();
+}
+
+fn enrich_github(tools: &mut [Tool], force: bool) {
+    let mut cache = GithubCache::load();
+    let mut dirty = false;
     for tool in tools.iter_mut() {
-        let (Some(owner), Some(repo)) = (&tool.github_owner, &tool.github_repo) else {
+        let (Some(owner), Some(repo)) = (tool.github_owner.clone(), tool.github_repo.clone()) else {
             continue;
         };
-        if tool.description.is_some() {
-            continue;
-        }
-        if let Ok(meta) = fetch_repo_meta(owner, repo) {
-            if tool.description.is_none() {
-                tool.description = meta.description;
-            }
-            if tool.remote_url.is_none() {
-                tool.remote_url = meta.html_url;
+        let key = format!("{owner}/{repo}");
+        if !force {
+            if let Some(entry) = cache.get_fresh(&key).cloned() {
+                apply_cached_meta(tool, &entry);
+                continue;
             }
         }
+        match refresh_repo(owner, repo, &mut cache) {
+            Ok(entry) => {
+                apply_cached_meta(tool, &entry);
+                dirty = true;
+            }
+            Err(e) if e.message().contains("rate limit") => break,
+            Err(_) => continue,
+        }
+    }
+    if dirty {
+        let _ = cache.save();
     }
 }
 
@@ -439,6 +534,31 @@ mod tests {
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["roots"][0], "/home/me/Projects");
         assert_eq!(v["error"], "disk full");
+    }
+
+    #[test]
+    fn tag_filter_is_case_insensitive() {
+        let t = Tool {
+            id: "b".into(),
+            name: "beta".into(),
+            custom_tags: vec!["Lab".into()],
+            ..Tool::default()
+        };
+        assert_eq!(filter_tools(std::slice::from_ref(&t), "", "tag:lab").len(), 1);
+    }
+
+    #[test]
+    fn filter_by_custom_tag() {
+        let t = Tool {
+            id: "a".into(),
+            name: "alpha".into(),
+            custom_tags: vec!["lab".into()],
+            tags: vec!["lab".into(), "rust".into()],
+            ..Tool::default()
+        };
+        assert_eq!(filter_tools(&[t.clone()], "", "tag:lab").len(), 1);
+        assert!(filter_tools(&[t.clone()], "", "tag:other").is_empty());
+        assert_eq!(filter_tools(&[t], "lab", "all").len(), 1);
     }
 
     #[test]

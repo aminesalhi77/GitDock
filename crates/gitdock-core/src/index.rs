@@ -22,6 +22,27 @@ pub struct ToolIndex {
     pub forgotten: Vec<String>,
 }
 
+const SYSTEM_TAGS: &[&str] = &[
+    "repo",
+    "github",
+    "appimage",
+    "script",
+    "cli",
+    "untrusted",
+    "unknown",
+    "release",
+    "make",
+    "rust",
+    "python",
+    "node",
+    "go",
+    "shell",
+    "binary",
+    "desktop-entry",
+    "needs-update",
+    "app",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UserOverride {
     pub favorite: Option<bool>,
@@ -31,6 +52,8 @@ pub struct UserOverride {
     pub working_dir: Option<String>,
     #[serde(default)]
     pub env_vars: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    pub custom_tags: Option<Vec<String>>,
 }
 
 impl ToolIndex {
@@ -83,8 +106,10 @@ impl ToolIndex {
         self.last_scan = Some(now_iso8601());
     }
 
-    pub fn prune_missing(&mut self) {
+    pub fn prune_missing(&mut self) -> usize {
+        let before = self.tools.len();
         self.tools.retain(|t| PathBuf::from(&t.path).exists());
+        before - self.tools.len()
     }
 
     pub fn set_favorite(&mut self, id: &str, favorite: bool) -> bool {
@@ -113,7 +138,30 @@ impl ToolIndex {
         let over = self.overrides.entry(id.to_string()).or_default();
         over.tags = Some(tags.clone());
         if let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) {
-            tool.tags = tags;
+            for t in tags {
+                if !tool.tags.iter().any(|x| x == &t) {
+                    tool.tags.push(t);
+                }
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_custom_tags(&mut self, id: &str, tags: Vec<String>) -> bool {
+        let cleaned = normalize_custom_tags(tags);
+        let over = self.overrides.entry(id.to_string()).or_default();
+        let previous = over.custom_tags.clone().unwrap_or_default();
+        over.custom_tags = Some(cleaned.clone());
+        if let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) {
+            tool.tags.retain(|t| !previous.iter().any(|p| p == t));
+            tool.custom_tags = cleaned.clone();
+            for t in cleaned {
+                if !tool.tags.iter().any(|x| x == &t) {
+                    tool.tags.push(t);
+                }
+            }
             true
         } else {
             false
@@ -157,7 +205,7 @@ impl ToolIndex {
     }
 }
 
-fn apply_override(tool: &mut Tool, over: &UserOverride) {
+pub(crate) fn apply_override(tool: &mut Tool, over: &UserOverride) {
     if let Some(f) = over.favorite {
         tool.favorite = f;
     }
@@ -165,7 +213,11 @@ fn apply_override(tool: &mut Tool, over: &UserOverride) {
         tool.trusted = t;
     }
     if let Some(tags) = &over.tags {
-        tool.tags = tags.clone();
+        for t in tags {
+            if !tool.tags.iter().any(|x| x == t) {
+                tool.tags.push(t.clone());
+            }
+        }
     }
     if let Some(wd) = &over.working_dir {
         tool.working_dir = if wd.is_empty() { None } else { Some(wd.clone()) };
@@ -173,6 +225,43 @@ fn apply_override(tool: &mut Tool, over: &UserOverride) {
     if let Some(env) = &over.env_vars {
         tool.env_vars = env.clone();
     }
+    if let Some(ct) = &over.custom_tags {
+        tool.custom_tags = ct.clone();
+        for t in ct {
+            if !tool.tags.iter().any(|x| x == t) {
+                tool.tags.push(t.clone());
+            }
+        }
+    }
+}
+
+pub fn normalize_tag(raw: &str) -> Option<String> {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() || s.len() > 32 {
+        return None;
+    }
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    if SYSTEM_TAGS.contains(&s.as_str()) {
+        return None;
+    }
+    Some(s)
+}
+
+fn normalize_custom_tags(tags: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in tags {
+        if let Some(n) = normalize_tag(&t) {
+            if !out.iter().any(|x| x == &n) {
+                out.push(n);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -235,6 +324,49 @@ mod tests {
         let t = idx.get("a").unwrap();
         assert_eq!(t.working_dir.as_deref(), Some("/work"));
         assert_eq!(t.env_vars.get("FOO").map(String::as_str), Some("bar"));
+    }
+
+    #[test]
+    fn custom_tags_persist_across_upsert() {
+        let mut idx = ToolIndex {
+            version: 1,
+            ..ToolIndex::default()
+        };
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        assert!(idx.set_custom_tags("a", vec!["Work".into(), "lab".into(), "rust".into()]));
+        let t = idx.get("a").unwrap();
+        assert!(t.custom_tags.contains(&"work".into()));
+        assert!(t.custom_tags.contains(&"lab".into()));
+        assert!(!t.custom_tags.iter().any(|x| x == "rust"));
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        let t = idx.get("a").unwrap();
+        assert!(t.custom_tags.contains(&"work".into()));
+        assert!(t.tags.iter().any(|x| x == "work"));
+    }
+
+    #[test]
+    fn prune_drops_missing_paths() {
+        let mut idx = ToolIndex {
+            version: 1,
+            ..ToolIndex::default()
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("gitdock-prune-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let keep = dir.join("keep");
+        fs::write(&keep, b"ok").unwrap();
+        idx.upsert_scanned(vec![
+            sample("keep", &keep.to_string_lossy()),
+            sample("gone", "/tmp/gitdock-no-such-tool-path"),
+        ]);
+        let n = idx.prune_missing();
+        assert_eq!(n, 1);
+        assert!(idx.get("keep").is_some());
+        assert!(idx.get("gone").is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

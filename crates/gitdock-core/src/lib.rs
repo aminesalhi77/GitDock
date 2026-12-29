@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod config;
 pub mod desktop;
 pub mod error;
@@ -14,6 +15,7 @@ pub mod time;
 pub mod tool;
 pub mod watch;
 
+pub use catalog::{Catalog, ImportReport};
 pub use config::AppConfig;
 pub use error::{Error, Result};
 pub use index::ToolIndex;

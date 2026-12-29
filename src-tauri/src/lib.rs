@@ -116,6 +116,45 @@ fn open_github(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), Str
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn set_custom_tags(
+    state: tauri::State<Arc<AppState>>,
+    id: String,
+    tags: Vec<String>,
+) -> Result<(), String> {
+    state
+        .set_custom_tags(&id, tags)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn export_catalog(state: tauri::State<Arc<AppState>>) -> Result<String, String> {
+    state
+        .export_catalog_json()
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn import_catalog(state: tauri::State<Arc<AppState>>, json: String) -> Result<gitdock_core::ImportReport, String> {
+    state
+        .import_catalog_json(&json)
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn prune_missing(state: tauri::State<Arc<AppState>>) -> Result<usize, String> {
+    state
+        .prune_missing_now()
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn refresh_metadata(state: tauri::State<Arc<AppState>>) -> Result<usize, String> {
+    state
+        .refresh_metadata()
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn tool_icon(state: tauri::State<Arc<AppState>>, id: String) -> Result<String, String> {
     let (bytes, ctype) = state.icon_bytes(&id).map_err(|e| e.message().to_string())?;
     Ok(format!("data:{ctype};base64,{}", b64(&bytes)))
@@ -167,6 +206,11 @@ pub fn run() {
             open_editor,
             check_updates,
             set_launch_opts,
+            set_custom_tags,
+            export_catalog,
+            import_catalog,
+            prune_missing,
+            refresh_metadata,
             open_folder,
             open_readme,
             open_github,

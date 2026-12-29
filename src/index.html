@@ -77,6 +77,7 @@
             <span class="nav-count" data-count="untrusted">0</span>
           </button>
         </nav>
+        <div class="tag-nav" id="tagNav"></div>
         <div class="sidebar-foot">
           <button type="button" id="themeBtn" class="ghost" title="Toggle theme">
             <span class="ico" data-icon="moon"></span>Theme
@@ -193,8 +194,18 @@
         </label>
         <label class="check">
           <input type="checkbox" id="optGithub" />
-          Fetch GitHub descriptions (opt-in, no local paths sent)
+          Fetch GitHub metadata (description, stars, latest release)
         </label>
+        <p class="hint">
+          Off by default. Scanning stays offline. No local paths are sent. Rate limits stop the batch.
+        </p>
+        <div class="empty-actions" style="justify-content:flex-start;margin:8px 0 16px">
+          <button type="button" class="ghost" id="refreshMeta">Refresh metadata</button>
+          <button type="button" class="ghost" id="exportCatalog">Export catalog</button>
+          <button type="button" class="ghost" id="importCatalogBtn">Import catalog</button>
+          <button type="button" class="ghost" id="pruneMissing">Prune missing tools</button>
+        </div>
+        <input type="file" id="importCatalogFile" accept="application/json,.json" class="hidden" />
         <p class="hint">
           Scanning is read-only. GitDock never executes candidates during a scan and never
           uploads telemetry. Leave roots blank to use the default home folders.
