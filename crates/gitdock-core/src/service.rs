@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::{normalize_accent, AppConfig};
 use crate::desktop::create_desktop_icon;
 use crate::discover::{
-    download_asset, fetch_checksum_hex, find_checksum_url, list_release_assets, search_repos,
-    tool_from_download, DiscoverRelease, DiscoverRepo, DownloadProgress,
+    cleanup_part_files, download_asset, fetch_checksum_hex, find_checksum_url, list_release_assets,
+    search_repos, tool_from_download, DiscoverRelease, DiscoverRepo, DownloadProgress,
 };
 use crate::error::{Error, Result};
 use crate::github::fetch_repo_meta;
@@ -413,6 +413,7 @@ impl AppState {
 
     pub fn cancel_download(&self) {
         self.download_cancel.lock().unwrap().store(true, Ordering::SeqCst);
+        cleanup_part_files(&self.config.lock().unwrap().download_dir_or_default());
         let mut p = self.download.lock().unwrap();
         if p.status == "downloading" || p.status == "verifying" || p.status == "extracting" {
             p.status = "cancelled".into();
@@ -447,24 +448,26 @@ impl AppState {
             total: 0,
             message: "Starting download".into(),
             path: None,
+            checksum: String::new(),
         };
         let dest_dir = self.config.lock().unwrap().download_dir_or_default();
         let token = self.github_token();
         let st = Arc::clone(self);
         thread::spawn(move || {
-            let checksum = st
-                .discover_assets(&owner, &repo)
-                .ok()
-                .and_then(|rel| {
-                    let url = find_checksum_url(&rel.assets, &filename)?;
-                    fetch_checksum_hex(&url, &filename, token.as_deref())
-                });
+            let listed = st.discover_assets(&owner, &repo).ok();
+            let checksum_url = listed
+                .as_ref()
+                .and_then(|rel| find_checksum_url(&rel.assets, &filename));
+            let checksum = checksum_url
+                .as_ref()
+                .and_then(|u| fetch_checksum_hex(u, &filename, token.as_deref()));
             let result = download_asset(
                 &url,
                 &filename,
                 &dest_dir,
                 token.as_deref(),
                 checksum.as_deref(),
+                checksum_url.is_some(),
                 extract,
                 &cancel,
                 |p| {
@@ -481,14 +484,21 @@ impl AppState {
                     }
                     let mut p = st.download.lock().unwrap();
                     p.status = "done".into();
-                    p.message = "Indexed as untrusted. GitDock never auto-launches downloads.".into();
+                    if p.checksum == "unverified" {
+                        p.message = "Indexed as untrusted. Checksum file was present but SHA-256 could not be verified.".into();
+                    } else if p.checksum == "verified" {
+                        p.message = "Indexed as untrusted. SHA-256 verified. GitDock never auto-launches downloads.".into();
+                    } else {
+                        p.message = "Indexed as untrusted. GitDock never auto-launches downloads.".into();
+                    }
                     p.path = Some(path.to_string_lossy().into_owned());
                 }
                 Err(e) => {
+                    cleanup_part_files(&dest_dir);
                     let mut p = st.download.lock().unwrap();
                     if p.status != "cancelled" {
                         p.status = "error".into();
-                        p.message = e.message().to_string();
+                        p.message = crate::error::redact_secret(e.message(), token.as_deref().unwrap_or(""));
                     }
                 }
             }

@@ -111,6 +111,11 @@ a { color: var(--text); text-decoration-color: var(--muted); }
   background: var(--card);
   border-color: var(--border);
 }
+#discoverNav {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
 .sidebar-foot { display: flex; flex-direction: column; gap: 4px; }
 .ghost { color: var(--muted); }
 .ghost:hover { color: var(--text); background: var(--hover); }
@@ -582,6 +587,10 @@ textarea, select {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
+}
+.dl-bar.warn {
+  border-color: var(--danger);
+  background: var(--danger-bg);
 }
 .dl-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
 .dl-track {

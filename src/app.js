@@ -927,11 +927,22 @@ async function pollDownload() {
       bar.classList.remove("hidden");
       msg.textContent = p.message || p.status || "";
       bytes.textContent = p.bytes ? formatBytes(p.bytes) : "";
+      const cs = p.checksum || "";
+      const csEl = document.getElementById("dlChecksum");
+      if (csEl) {
+        csEl.textContent = cs === "verified" ? "SHA-256 verified"
+          : cs === "unverified" ? "Checksum present — not verified"
+          : cs === "mismatch" ? "SHA-256 mismatch"
+          : cs === "pending" ? "Verifying SHA-256"
+          : "";
+      }
+      bar.classList.toggle("warn", cs === "unverified" || cs === "mismatch");
       fill.style.width = p.total && p.bytes ? `${Math.min(100, (p.bytes / p.total) * 100)}%` : (p.status === "done" ? "100%" : (p.bytes ? "40%" : "8%"));
       if (p.status === "done") {
         clearInterval(state.dlTimer);
         state.dlTimer = null;
-        toast("Download indexed as untrusted");
+        if (cs === "unverified") showError("Checksum file was present but SHA-256 could not be verified. The download stayed untrusted.");
+        else toast("Download indexed as untrusted");
         await loadTools();
       } else if (p.status === "error" || p.status === "cancelled") {
         clearInterval(state.dlTimer);

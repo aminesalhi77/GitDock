@@ -25,6 +25,12 @@ Covered automatically:
 - OS/arch asset scoring prefers AppImage (Linux), dmg (macOS), msi/exe (Windows)
 - Accent names persist in `AppConfig` JSON (`terracotta` default; unknown → terracotta)
 - Downloaded tools tagged `downloaded` survive a later scan if the file still exists
+- Archive listings reject zip-slip, absolute paths, drive letters, and symlink/hardlink entries
+- `AppConfig::export_public()` omits `github_token`; Debug redacts it
+- Loopback-only bind helper rejects `0.0.0.0`
+- Clone count ignores medium-confidence README mentions
+- Preferred GitHub provenance matches the directory name when READMEs list several URLs
+- HTTP/Tauri/JS command names and `/api/*` routes stay in lockstep; no permissive CORS header
 
 ## Tauri desktop
 
@@ -78,3 +84,10 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Primary buttons stay readable in light and dark for every accent
 - [ ] Optional GitHub token field is a password input and is not printed in toasts
 - [ ] `prefers-reduced-motion` stops the status-dot pulse
+- [ ] SHA-256 mismatch deletes the download and shows an error; unverified checksum warns in Discover
+- [ ] Cancelled downloads leave no `.part` files in the download folder
+- [ ] Extracted archives are not executable until Launch/trust (Linux/macOS)
+- [ ] `gitdock serve --bind 0.0.0.0:4781` is refused; `127.0.0.1:4781` works
+- [ ] Config backup/`export_public` JSON has no token
+- [ ] Two clones of the same origin show `N clones`; a README that only mentions the repo does not
+- [ ] Tag `v0.1.0` release workflow builds Linux deb/rpm/pacman/AppImage, macOS app/dmg, Windows msi/nsis

@@ -72,6 +72,11 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
                     .get(i)
                     .cloned()
                     .ok_or_else(|| "--bind requires ADDR".to_string())?;
+                if !gitdock_core::config::is_loopback_bind(&cfg.bind) {
+                    return Err(
+                        "serve only binds loopback (127.0.0.1 or [::1])".into(),
+                    );
+                }
             }
             "--watch" => cfg.watch = true,
             "--include-unknown" => cfg.include_unknown_executables = true,

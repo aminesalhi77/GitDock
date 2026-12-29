@@ -68,6 +68,16 @@ GitHub HTTP uses `curl` to `api.github.com` (plus GitHub release CDNs for assets
 
 `AppConfig.accent` is one of `terracotta` (default), `ocean`, `forest`, `amber`, `violet`, `slate`, plus `system` (theme tokens, terracotta fallback). The UI sets `data-accent` and CSS variables `--accent`, `--accent-hover`, `--accent-soft`, `--accent-text` so primary buttons stay contrast-safe on light `#F5F4F0` and dark `#14110e`. The choice is stored in `config.json` and `localStorage` (`gitdock.accent`). `prefers-reduced-motion` disables animation. Tauri CSP stays least-privilege (`object-src 'none'`, `base-uri 'self'`, `form-action 'none'`); the webview never connects to GitHub.
 
+## Hardening (Phase 20)
+
+Archive extract lists members first and rejects zip-slip, absolute paths, drive prefixes, and symlink/hardlink entries. After extract, leftover symlinks are deleted and Unix execute bits are cleared until the user trusts/launches the tool. `.part` files are removed on cancel or error. When a release checksum asset exists, SHA-256 is verified; a mismatch deletes the file, and a listed-but-unreadable checksum is a visible warning (download stays untrusted).
+
+`AppConfig::export_public()` is the backup/catalog JSON: it never includes `github_token`. Debug formatting redacts the token. `gitdock serve` binds loopback only (`127.0.0.1` / `[::1]`) and does not send `Access-Control-Allow-Origin: *`. HTTP request bodies are capped at 256 KiB.
+
+Clone badges count only high-confidence git origins that share owner/repo. README/manifest GitHub URLs must match the directory name (or be the sole URL); noisy multi-repo READMEs are ignored so forks, mirrors, and vendored mentions do not look like extra clones.
+
+Desktop package version is `0.1.0` in `package.json`, `src-tauri/tauri.conf.json`, crate manifests, and `.github/workflows/release.yml` bundle targets.
+
 ## Identity
 
 Authors are “GitDock Contributors”.
