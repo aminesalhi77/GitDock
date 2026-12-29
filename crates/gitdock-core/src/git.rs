@@ -35,6 +35,12 @@ pub fn parse_github_remote(url: &str) -> Option<(String, String)> {
     Some((owner.to_string(), repo.to_string()))
 }
 
+/// Canonical `https://github.com/owner/repo` (no `.git`, no SSH form).
+pub fn normalize_github_url(url: &str) -> Option<String> {
+    let (owner, repo) = parse_github_remote(url)?;
+    Some(format!("https://github.com/{owner}/{repo}"))
+}
+
 pub fn valid_github_component(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
@@ -159,6 +165,14 @@ mod tests {
         assert_eq!(
             parse_github_remote("ssh://git@github.com/acme/tools"),
             Some(("acme".into(), "tools".into()))
+        );
+        assert_eq!(
+            normalize_github_url("git@github.com:acme/tools.git").as_deref(),
+            Some("https://github.com/acme/tools")
+        );
+        assert_eq!(
+            normalize_github_url("https://github.com/acme/tools.git").as_deref(),
+            Some("https://github.com/acme/tools")
         );
         assert_eq!(
             parse_github_remote("git+ssh://git@github.com/acme/tools.git"),

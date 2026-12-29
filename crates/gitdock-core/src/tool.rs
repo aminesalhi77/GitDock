@@ -176,6 +176,14 @@ pub struct Tool {
     pub plan_status: String,
     #[serde(default)]
     pub host_needs: Vec<HostNeed>,
+    /// `git_origin` | `manifest_url` | `download_record` | `manual`
+    #[serde(default)]
+    pub provenance_kind: String,
+    /// True when a saved GitHub/download link is not on disk this scan.
+    #[serde(default)]
+    pub missing_on_disk: bool,
+    #[serde(default)]
+    pub missing_since: Option<String>,
 }
 
 /// Host tool required by the run plan (PATH / Flatpak presence only).
@@ -230,6 +238,9 @@ impl Default for Tool {
             entry_path: None,
             plan_status: String::new(),
             host_needs: Vec::new(),
+            provenance_kind: String::new(),
+            missing_on_disk: false,
+            missing_since: None,
         }
     }
 }
@@ -245,7 +256,11 @@ impl Tool {
     pub fn github_key(&self) -> Option<String> {
         match (&self.github_owner, &self.github_repo) {
             (Some(o), Some(r)) if !o.is_empty() && !r.is_empty() => Some(format!("{o}/{r}")),
-            _ => None,
+            _ => self
+                .remote_url
+                .as_deref()
+                .and_then(crate::git::parse_github_remote)
+                .map(|(o, r)| format!("{o}/{r}")),
         }
     }
 

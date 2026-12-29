@@ -81,3 +81,33 @@ pub fn open_target(target: &str) -> Result<()> {
 pub fn desktop_dir() -> Option<PathBuf> {
     current::desktop_dir()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn common_roots_seed_named_folders_only() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-seeds-{nanos}"));
+        fs::create_dir_all(home.join("Projects")).unwrap();
+        fs::create_dir_all(home.join("code")).unwrap();
+        fs::create_dir_all(home.join("Downloads")).unwrap();
+        fs::create_dir_all(home.join("Desktop")).unwrap();
+        fs::create_dir_all(home.join("Developer")).unwrap();
+        fs::create_dir_all(home.join("Applications")).unwrap();
+        let roots = common_project_roots(&home);
+        for name in ["Projects", "code", "Downloads", "Desktop", "Developer", "Applications"] {
+            assert!(
+                roots.iter().any(|p| p.ends_with(name)),
+                "missing seed {name} in {roots:?}"
+            );
+        }
+        assert!(!roots.iter().any(|p| p == &home), "home itself is not a named seed");
+        let _ = fs::remove_dir_all(&home);
+    }
+}

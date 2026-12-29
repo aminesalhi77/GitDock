@@ -30,6 +30,7 @@ pub fn default_scan_roots() -> Vec<PathBuf> {
                 roots.push(extra);
             }
         }
+        // Last: shallow probe of `$HOME` itself (depth capped in scan, never unbounded).
         roots.push(home);
     }
     roots

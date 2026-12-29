@@ -8,7 +8,7 @@ use crate::time::now_iso8601;
 use crate::tool::{Citation, Tool};
 
 /// Current schema version applied by [`Store::migrate`].
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Append-only scan history row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +87,47 @@ impl Store {
                 )
                 .map_err(Error::from)?;
         }
+        let current: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(Error::from)?;
+        if current < 2 {
+            self.migrate_v2()?;
+            self.conn
+                .execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    params![2i64, now_iso8601()],
+                )
+                .map_err(Error::from)?;
+        }
+        Ok(())
+    }
+
+    fn migrate_v2(&self) -> Result<()> {
+        for sql in [
+            "ALTER TABLE tools ADD COLUMN provenance_kind TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE tools ADD COLUMN missing_on_disk INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE tools ADD COLUMN github_key TEXT",
+            "ALTER TABLE tools ADD COLUMN missing_since TEXT",
+            "ALTER TABLE tools ADD COLUMN remote_url TEXT",
+            "ALTER TABLE tools ADD COLUMN last_seen_at TEXT",
+        ] {
+            match self.conn.execute(sql, []) {
+                Ok(_) => {}
+                Err(e) if e.to_string().contains("duplicate column name") => {}
+                Err(e) => return Err(Error::from(e)),
+            }
+        }
+        self.conn
+            .execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_tools_github_key ON tools(github_key);
+                 CREATE INDEX IF NOT EXISTS idx_tools_missing ON tools(missing_on_disk);",
+            )
+            .map_err(Error::from)?;
         Ok(())
     }
 
@@ -298,11 +339,13 @@ fn replace_index_tx(tx: &Transaction<'_>, idx: &ToolIndex) -> Result<()> {
 
 fn insert_tool_tx(tx: &Transaction<'_>, tool: &Tool) -> Result<()> {
     let record = serde_json::to_string(tool)?;
+    let github_key = tool.github_key();
     tx.execute(
         "INSERT INTO tools (
             id, record_json, name, path, kind, intent, caveat, trusted, favorite,
-            launch_command, launch_mode, runtime
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            launch_command, launch_mode, runtime, provenance_kind, missing_on_disk,
+            github_key, missing_since, remote_url, last_seen_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             tool.id,
             record,
@@ -316,6 +359,12 @@ fn insert_tool_tx(tx: &Transaction<'_>, tool: &Tool) -> Result<()> {
             tool.launch_command,
             tool.launch_mode.as_str(),
             tool.runtime.as_str(),
+            tool.provenance_kind,
+            i64::from(tool.missing_on_disk),
+            github_key,
+            tool.missing_since,
+            tool.remote_url,
+            tool.last_seen,
         ],
     )
     .map_err(Error::from)?;
@@ -381,6 +430,15 @@ mod tests {
     fn migrate_applies_v1() {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let n: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('tools') WHERE name = 'github_key'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
     }
 
     #[test]
@@ -513,5 +571,38 @@ mod tests {
         let got = store.load_index().unwrap().get("docs").unwrap().clone();
         assert_eq!(got.description.as_deref(), Some(prose.as_str()));
         assert_eq!(got.intent, RunIntent::DocsOnly);
+    }
+
+    #[test]
+    fn catalog_keeps_missing_github_link_columns() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut idx = ToolIndex {
+            version: 1,
+            ..ToolIndex::default()
+        };
+        let mut t = sample("gone");
+        t.github_owner = Some("acme".into());
+        t.github_repo = Some("hello".into());
+        t.remote_url = Some("https://github.com/acme/hello".into());
+        t.provenance_kind = "git_origin".into();
+        t.missing_on_disk = true;
+        t.missing_since = Some("2024-01-02T00:00:00Z".into());
+        t.tags = vec!["github".into()];
+        idx.tools.push(t);
+        store.replace_index(&idx).unwrap();
+        let got = store.load_index().unwrap().get("gone").unwrap().clone();
+        assert!(got.missing_on_disk);
+        assert_eq!(got.missing_since.as_deref(), Some("2024-01-02T00:00:00Z"));
+        assert_eq!(got.provenance_kind, "git_origin");
+        assert_eq!(got.github_key().as_deref(), Some("acme/hello"));
+        let key: String = store
+            .conn
+            .query_row(
+                "SELECT github_key FROM tools WHERE id = 'gone'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(key, "acme/hello");
     }
 }

@@ -28,6 +28,9 @@ export type Tool = {
   entry_path?: string | null;
   plan_status?: string;
   host_needs?: HostNeed[];
+  provenance_kind?: string;
+  missing_on_disk?: boolean;
+  missing_since?: string | null;
 };
 
 export type HostNeed = {
@@ -47,6 +50,11 @@ export type ScanStatus = {
   found: number;
   roots?: string[];
   error?: string | null;
+  current_root?: string;
+  dirs_visited?: number;
+  repos_found?: number;
+  skipped_dirs?: number;
+  phase?: string;
 };
 
 export type AppConfig = {

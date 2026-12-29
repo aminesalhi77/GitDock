@@ -21,6 +21,7 @@ pub fn default_scan_roots() -> Vec<PathBuf> {
         if local_bin.is_dir() && !roots.iter().any(|r| r == &local_bin) {
             roots.push(local_bin);
         }
+        // Last: shallow probe of `$HOME` itself (depth capped in scan, never unbounded).
         roots.push(home);
     }
     roots
