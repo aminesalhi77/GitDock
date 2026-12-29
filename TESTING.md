@@ -31,6 +31,10 @@ Covered automatically:
 - Clone count ignores medium-confidence README mentions
 - Preferred GitHub provenance matches the directory name when READMEs list several URLs
 - HTTP/Tauri/JS command names and `/api/*` routes stay in lockstep; no permissive CORS header
+- `github_only` defaults true; filter keeps GitHub-origin and Discover downloads, hides bare local bins
+- Repo icon candidates prefer `assets/icon.png` over `assets/logo.png` / `docs/logo.png`; empty tree has no icon
+- Icon allow-list rejects `.ssh` paths and `..` components
+- `.desktop` `Icon=mark` resolves to a sibling `mark.png`; `Icon=../.ssh/id.png` is ignored
 
 ## Tauri desktop
 
@@ -91,3 +95,6 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Config backup/`export_public` JSON has no token
 - [ ] Two clones of the same origin show `N clones`; a README that only mentions the repo does not
 - [ ] Tag `v0.1.0` release workflow builds Linux deb/rpm/pacman/AppImage, macOS app/dmg, Windows msi/nsis
+- [ ] All view is GitHub-only by default; Local / Settings “Show non-GitHub local tools” reveals the rest without a new IPC command
+- [ ] Repo with `assets/icon.png` shows that image; repo with no icon shows accent-soft mark + monogram
+- [ ] Icon endpoint refuses paths outside the tool tree and secret dotdirs

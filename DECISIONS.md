@@ -78,6 +78,12 @@ Clone badges count only high-confidence git origins that share owner/repo. READM
 
 Desktop package version is `0.1.0` in `package.json`, `src-tauri/tauri.conf.json`, crate manifests, and `.github/workflows/release.yml` bundle targets.
 
+## GitHub-only launcher and repo icons (Phase 21)
+
+`AppConfig.github_only` defaults to true. The main grid still *scans* `$HOME` read-only (with the same depth, `node_modules` / `target` / `.venv` / `.cache` / `Library/Caches` / `AppData` pruning), but `list_tools` hides entries that lack GitHub provenance: `remote.origin.url` on github.com, a README/manifest GitHub URL, or a Discover `downloaded` record. Settings and the topbar **Local** control set “Show non-GitHub local tools” (`github_only = false`) without requiring a new IPC command.
+
+Repo icons are resolved in order: `assets/icon.{png,svg}`, `assets/logo.{png,svg}`, `app-icon.png`, `src-tauri/icons/icon.png`, `public/icon.png`, `docs/logo.png`, then root `icon`/`logo` png/svg, then a sibling `.desktop` `Icon=` (relative name or path under that directory; no icon-theme walk). Served only via existing `tool_icon` / `/api/icon` when the file is under the tool tree, png/svg/ico, not under `.git`/`.ssh`/similar, and ≤ 2 MiB. Missing or blocked icons use an accent-soft tile (`--accent-soft`) with the GitDock mark and a monogram.
+
 ## Identity
 
 Authors are “GitDock Contributors”.

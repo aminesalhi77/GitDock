@@ -178,6 +178,23 @@ impl Tool {
     pub fn is_low_confidence(&self) -> bool {
         self.confidence_score < 0.4
     }
+
+    /// Git origin, README/manifest GitHub URL, or a Discover download record.
+    pub fn has_github_provenance(&self) -> bool {
+        if self.github_key().is_some() {
+            return true;
+        }
+        if self
+            .remote_url
+            .as_deref()
+            .is_some_and(|u| u.to_ascii_lowercase().contains("github.com"))
+        {
+            return true;
+        }
+        self.tags
+            .iter()
+            .any(|t| t == "github" || t == "downloaded")
+    }
 }
 
 /// Infer runtime from kind, shebang, and sibling manifests. Read-only.
@@ -310,6 +327,31 @@ mod tests {
         assert_eq!(runtime_from_shebang(&p), Some(Runtime::Python));
         assert_eq!(detect_runtime(ToolKind::Script, &p), Runtime::Python);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn github_provenance_origin_download_or_remote() {
+        let repo = Tool {
+            github_owner: Some("acme".into()),
+            github_repo: Some("hello".into()),
+            ..Tool::default()
+        };
+        assert!(repo.has_github_provenance());
+        let remote = Tool {
+            remote_url: Some("https://github.com/acme/hello.git".into()),
+            ..Tool::default()
+        };
+        assert!(remote.has_github_provenance());
+        let downloaded = Tool {
+            tags: vec!["downloaded".into()],
+            ..Tool::default()
+        };
+        assert!(downloaded.has_github_provenance());
+        let local = Tool {
+            path: "/usr/bin/ls".into(),
+            ..Tool::default()
+        };
+        assert!(!local.has_github_provenance());
     }
 
     #[test]

@@ -114,6 +114,9 @@
             <span class="dot idle"></span>
             <span id="statusText">Ready</span>
           </div>
+          <button type="button" id="localToolsBtn" class="ghost" title="Show non-GitHub local tools">
+            Local
+          </button>
           <div class="view-toggle" role="group" aria-label="View">
             <button type="button" id="viewGrid" class="icon-btn active" title="Grid view">
               <span class="ico" data-icon="grid"></span>
@@ -251,6 +254,10 @@
         <label class="field">
           GitHub token (optional, stored locally, never logged)
           <input id="optToken" type="password" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="check">
+          <input type="checkbox" id="optShowLocal" />
+          Show non-GitHub local tools
         </label>
         <label class="check">
           <input type="checkbox" id="optUnknown" />
