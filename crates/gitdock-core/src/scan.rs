@@ -407,14 +407,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .unwrap_or_else(|| "repo".into());
             (String::new(), name)
         });
-        let launch = pick_launch(info, &claimed_files);
-        let (launch_command, launch_mode) = match &launch {
-            Some((p, mode)) => {
-                claimed_files.insert(p.clone());
-                (quote_if_needed(&p.to_string_lossy()), *mode)
-            }
-            None => (String::new(), LaunchMode::Gui),
-        };
+        let (launch_command, launch_mode) = launch_for_dir(&dir, info, &mut claimed_files);
         let name = if repo.is_empty() {
             dir.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -475,14 +468,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
             continue;
         };
-        let launch = pick_launch(info, &claimed_files);
-        let (launch_command, launch_mode) = match &launch {
-            Some((p, mode)) => {
-                claimed_files.insert(p.clone());
-                (quote_if_needed(&p.to_string_lossy()), *mode)
-            }
-            None => (String::new(), LaunchMode::Gui),
-        };
+        let (launch_command, launch_mode) = launch_for_dir(&dir, info, &mut claimed_files);
         let name = if repo.is_empty() {
             dir.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -530,14 +516,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
             continue;
         };
-        let launch = pick_launch(info, &claimed_files);
-        let (launch_command, launch_mode) = match &launch {
-            Some((p, mode)) => {
-                claimed_files.insert(p.clone());
-                (quote_if_needed(&p.to_string_lossy()), *mode)
-            }
-            None => (String::new(), LaunchMode::Gui),
-        };
+        let (launch_command, launch_mode) = launch_for_dir(&dir, info, &mut claimed_files);
         let name = dir
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
@@ -1215,28 +1194,238 @@ fn find_icon(dir: &Path) -> Option<PathBuf> {
     resolve_repo_icon(dir)
 }
 
-fn pick_launch(info: &DirInfo, claimed: &HashSet<PathBuf>) -> Option<(PathBuf, LaunchMode)> {
-    for p in info
-        .appimages
-        .iter()
-        .chain(info.peek_binaries.iter())
-        .chain(info.binaries.iter())
+fn launch_for_dir(
+    dir: &Path,
+    info: &DirInfo,
+    claimed: &mut HashSet<PathBuf>,
+) -> (String, LaunchMode) {
+    match pick_launch(dir, info, claimed) {
+        Some((cmd, mode, file)) => {
+            if let Some(p) = file {
+                claimed.insert(p);
+            }
+            (cmd, mode)
+        }
+        None => (String::new(), LaunchMode::Gui),
+    }
+}
+
+fn is_junk_launch(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.is_empty() || name.starts_with('.') {
+        return true;
+    }
+    if name.contains("readme")
+        || name.contains("license")
+        || name.contains("changelog")
+        || name.contains("contributing")
     {
-        if !claimed.contains(p) {
-            let mode = if looks_like_script(p) {
-                LaunchMode::Terminal
-            } else {
-                LaunchMode::Gui
-            };
-            return Some((p.clone(), mode));
+        return true;
+    }
+    if matches!(
+        name.as_str(),
+        "setup.py" | "conftest.py" | "conf.py" | "makefile" | "gemfile"
+    ) {
+        return true;
+    }
+    if name.starts_with("test")
+        || name.ends_with("_test")
+        || name.contains("_test.")
+        || name.contains(".test.")
+        || name.ends_with("-test")
+    {
+        return true;
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "md" | "markdown"
+            | "rst"
+            | "txt"
+            | "so"
+            | "dylib"
+            | "dll"
+            | "a"
+            | "lib"
+            | "pdb"
+            | "rlib"
+            | "rmeta"
+            | "o"
+            | "obj"
+            | "pyc"
+            | "whl"
+    )
+}
+
+fn launch_stem(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn launch_name_rank(path: &Path, hint: &str) -> u8 {
+    let stem = launch_stem(path);
+    if !hint.is_empty() && stem == hint {
+        0
+    } else if !hint.is_empty()
+        && (stem == format!("{hint}-cli") || stem.starts_with(&format!("{hint}-")))
+    {
+        1
+    } else if matches!(
+        stem.as_str(),
+        "main" | "cli" | "app" | "run" | "__main__" | "start" | "launch"
+    ) {
+        2
+    } else {
+        10
+    }
+}
+
+fn is_entry_script(path: &Path, hint: &str) -> bool {
+    if is_junk_launch(path) {
+        return false;
+    }
+    launch_name_rank(path, hint) <= 2
+}
+
+fn python_cmd() -> &'static str {
+    if cfg!(windows) {
+        "python"
+    } else {
+        "python3"
+    }
+}
+
+fn npm_launch(dir: &Path) -> Option<(String, LaunchMode)> {
+    let text = read_capped(&dir.join("package.json"), MAX_METADATA_BYTES)?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    if let Some(bin) = v.get("bin") {
+        if let Some(raw) = bin.as_str() {
+            let s = raw.trim();
+            if !s.is_empty() {
+                return Some((
+                    format!("node {}", quote_if_needed(s)),
+                    LaunchMode::Terminal,
+                ));
+            }
+        }
+        if let Some(map) = bin.as_object() {
+            for val in map.values() {
+                if let Some(raw) = val.as_str() {
+                    let s = raw.trim();
+                    if !s.is_empty() {
+                        return Some((
+                            format!("node {}", quote_if_needed(s)),
+                            LaunchMode::Terminal,
+                        ));
+                    }
+                }
+            }
         }
     }
-    for p in &info.scripts {
-        if !claimed.contains(p) {
-            return Some((p.clone(), LaunchMode::Terminal));
-        }
+    if v.get("scripts")
+        .and_then(|s| s.get("start"))
+        .and_then(|s| s.as_str())
+        .is_some()
+    {
+        return Some(("npm start".into(), LaunchMode::Terminal));
     }
     None
+}
+
+fn manifest_launch(dir: &Path) -> Option<(String, LaunchMode, Option<PathBuf>)> {
+    if dir.join("project.godot").is_file() {
+        return Some(("godot --path .".into(), LaunchMode::Gui, None));
+    }
+    if dir.join("Cargo.toml").is_file() {
+        return Some(("cargo run".into(), LaunchMode::Terminal, None));
+    }
+    if dir.join("package.json").is_file() {
+        if let Some((cmd, mode)) = npm_launch(dir) {
+            return Some((cmd, mode, None));
+        }
+    }
+    if dir.join("go.mod").is_file() {
+        return Some(("go run .".into(), LaunchMode::Terminal, None));
+    }
+    if dir.join("main.py").is_file() {
+        return Some((
+            format!("{} main.py", python_cmd()),
+            LaunchMode::Terminal,
+            None,
+        ));
+    }
+    None
+}
+
+fn pick_launch(
+    dir: &Path,
+    info: &DirInfo,
+    claimed: &HashSet<PathBuf>,
+) -> Option<(String, LaunchMode, Option<PathBuf>)> {
+    let hint = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let hint = hint.trim_end_matches(".git").to_string();
+
+    for p in &info.appimages {
+        if !claimed.contains(p) && !is_junk_launch(p) {
+            return Some((
+                quote_if_needed(&p.to_string_lossy()),
+                LaunchMode::Gui,
+                Some(p.clone()),
+            ));
+        }
+    }
+
+    let mut natives: Vec<PathBuf> = info
+        .peek_binaries
+        .iter()
+        .chain(info.binaries.iter())
+        .filter(|p| {
+            !claimed.contains(p) && !is_junk_launch(p) && looks_like_native_binary(p)
+        })
+        .cloned()
+        .collect();
+    natives.sort_by_key(|p| launch_name_rank(p, &hint));
+    if let Some(p) = natives.into_iter().next() {
+        return Some((
+            quote_if_needed(&p.to_string_lossy()),
+            LaunchMode::Gui,
+            Some(p),
+        ));
+    }
+
+    if dir.join("project.godot").is_file() {
+        return Some(("godot --path .".into(), LaunchMode::Gui, None));
+    }
+
+    let mut scripts: Vec<PathBuf> = info
+        .scripts
+        .iter()
+        .filter(|p| !claimed.contains(p) && is_entry_script(p, &hint))
+        .cloned()
+        .collect();
+    scripts.sort_by_key(|p| launch_name_rank(p, &hint));
+    if let Some(p) = scripts.into_iter().next() {
+        return Some((
+            quote_if_needed(&p.to_string_lossy()),
+            LaunchMode::Terminal,
+            Some(p),
+        ));
+    }
+
+    manifest_launch(dir)
 }
 
 fn preferred_github(dir: &Path, pairs: &[(String, String)]) -> Option<(String, String)> {
@@ -1878,6 +2067,41 @@ mod tests {
             ("b".into(), "two".into()),
         ];
         assert_eq!(preferred_github(dir, &noisy), None);
+    }
+
+    #[test]
+    fn pick_launch_skips_docs_and_random_python() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("gitdock-launch-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("README.md"), "# hello\n\nA tool.\n").unwrap();
+        fs::write(dir.join("helper.py"), "#!/usr/bin/env python3\nprint('no')\n").unwrap();
+        fs::write(dir.join("setup.py"), "#!/usr/bin/env python3\nprint('setup')\n").unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"hello\"\nrepository = \"https://github.com/acme/hello\"\n",
+        )
+        .unwrap();
+        let mut info = DirInfo::default();
+        info.scripts.push(dir.join("helper.py"));
+        info.scripts.push(dir.join("setup.py"));
+        info.has_manifest = true;
+        let claimed = HashSet::new();
+        let (cmd, _, file) = pick_launch(&dir, &info, &claimed).expect("launch");
+        let lower = cmd.to_ascii_lowercase();
+        assert!(
+            !lower.contains("helper.py") && !lower.contains("setup.py") && !lower.contains("readme"),
+            "random python/docs must not be Launch, got {cmd}"
+        );
+        assert_eq!(cmd, "cargo run");
+        assert!(file.is_none());
+        assert!(is_junk_launch(&dir.join("README.md")));
+        assert!(is_junk_launch(&dir.join("setup.py")));
+        assert!(!is_entry_script(&dir.join("helper.py"), "hello"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

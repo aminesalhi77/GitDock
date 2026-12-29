@@ -59,6 +59,9 @@
   var viewMode = "grid";
   var selectedId = null;
   var pendingLaunch = null;
+  var pendingDiscover = null;
+  var discoverHits = [];
+  var discoverChip = "all";
   var configCache = { github_only: true };
   var configReady = false;
 
@@ -125,7 +128,10 @@
     } else {
       setHidden("grid", true);
       setHidden("empty", true);
-      setHidden("detail", true);
+      if (currentPane === "settings") {
+        var paneOff = gd("detail");
+        if (paneOff && paneOff.classList) paneOff.classList.remove("open");
+      }
     }
     setNavActive();
   }
@@ -197,6 +203,36 @@
     if (cmd === "tool_icon") {
       return Promise.resolve("/api/icon?id=" + encodeURIComponent(args.id));
     }
+    if (cmd === "discover_search") {
+      return fetch(
+        "/api/discover?q=" +
+          encodeURIComponent((args && args.q) || "") +
+          "&category=" +
+          encodeURIComponent((args && args.category) || "all")
+      ).then(parseJson);
+    }
+    if (cmd === "discover_assets") {
+      return fetch(
+        "/api/discover/assets?owner=" +
+          encodeURIComponent((args && args.owner) || "") +
+          "&repo=" +
+          encodeURIComponent((args && args.repo) || "")
+      ).then(parseJson);
+    }
+    if (cmd === "start_download") {
+      return fetch("/api/discover/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: args.url,
+          filename: args.filename,
+          owner: args.owner,
+          repo: args.repo,
+          description: args.description || null,
+          extract: !!args.extract
+        })
+      }).then(parseJson);
+    }
     return Promise.reject(new Error("GitDock backend is not running"));
   }
 
@@ -237,14 +273,23 @@
 
   function iconCandidates(tool) {
     var c = [];
-    if (tool.icon_path) c.push("/api/icon?id=" + encodeURIComponent(tool.id));
+    if (tool.icon_path && tool.id) c.push("/api/icon?id=" + encodeURIComponent(tool.id));
     var o = tool.github_owner;
     var r = tool.github_repo;
     if (o && r) {
       var base = "https://raw.githubusercontent.com/" + o + "/" + r + "/HEAD";
-      c.push(base + "/logo.png", base + "/logo.svg", base + "/icon.png", base + "/assets/logo.png", base + "/static/" + r + "-logo.png", base + "/static/logo.png");
+      c.push(
+        base + "/logo.png",
+        base + "/logo.svg",
+        base + "/icon.png",
+        base + "/icon.svg",
+        base + "/assets/logo.png",
+        base + "/static/" + r + "-logo.png",
+        base + "/static/logo.png",
+        base + "/" + r + "-logo.png",
+        base + "/images/logo.png"
+      );
     }
-    if (o) c.push("https://github.com/" + o + ".png?size=80");
     return c;
   }
 
@@ -440,16 +485,26 @@
 
   function closeDetail() {
     selectedId = null;
-    setHidden("detail", true);
+    pendingDiscover = null;
+    var pane = gd("detail");
+    if (pane && pane.classList) {
+      pane.classList.remove("open");
+      pane.classList.remove("hidden");
+    }
     paintTools(shownTools);
+    paintDiscover(discoverHits);
   }
 
   function showDetail(tool) {
+    pendingDiscover = null;
     selectedId = tool.id;
     var pane = gd("detail");
     var body = gd("detailBody");
     if (!pane || !body) return;
-    pane.classList.remove("hidden");
+    if (pane.classList) {
+      pane.classList.remove("hidden");
+      pane.classList.add("open");
+    }
     body.innerHTML = "";
     var bar = document.createElement("div");
     bar.className = "detail-bar";
@@ -457,7 +512,7 @@
     back.type = "button";
     back.className = "ghost";
     back.id = "dBack";
-    back.textContent = "Back";
+    back.textContent = "Return";
     var launch = document.createElement("button");
     launch.type = "button";
     launch.className = "primary";
@@ -479,6 +534,161 @@
     body.appendChild(p);
     mountIcons(body);
     paintTools(shownTools);
+  }
+
+  function paintDiscover(rows) {
+    var host = gd("discoverResults");
+    if (!host) return;
+    host.innerHTML = "";
+    if (!rows || !rows.length) {
+      var p = document.createElement("p");
+      p.className = "hint discover-empty";
+      p.textContent = "Search GitHub for public repositories. Results show repo logos and stars — not your local dock.";
+      host.appendChild(p);
+      return;
+    }
+    var i;
+    for (i = 0; i < rows.length; i++) {
+      (function (repo) {
+        var card = document.createElement("article");
+        var on = pendingDiscover && pendingDiscover.owner === repo.owner && pendingDiscover.repo === repo.repo;
+        card.className = "card repo-hit" + (on ? " selected" : "");
+        var name = document.createElement("div");
+        name.className = "card-name";
+        name.textContent = repo.repo || "";
+        var sub = document.createElement("div");
+        sub.className = "card-sub";
+        sub.textContent = (repo.owner || "") + "/" + (repo.repo || "") + " · ★ " + (repo.stars || 0);
+        var desc = document.createElement("div");
+        desc.className = "card-desc";
+        desc.textContent = cleanDesc(repo.description) || "No description";
+        card.appendChild(makeIconEl({ name: repo.repo, github_owner: repo.owner, github_repo: repo.repo }));
+        card.appendChild(name);
+        card.appendChild(sub);
+        card.appendChild(desc);
+        card.setAttribute("data-discover", repo.owner + "/" + repo.repo);
+        host.appendChild(card);
+      })(rows[i]);
+    }
+  }
+
+  function showDiscoverDetail(repo) {
+    pendingDiscover = repo;
+    selectedId = null;
+    var pane = gd("detail");
+    var body = gd("detailBody");
+    if (!pane || !body) return;
+    if (pane.classList) {
+      pane.classList.remove("hidden");
+      pane.classList.add("open");
+    }
+    body.innerHTML = "";
+    var bar = document.createElement("div");
+    bar.className = "detail-bar";
+    var back = document.createElement("button");
+    back.type = "button";
+    back.className = "ghost";
+    back.id = "dBack";
+    back.textContent = "Return";
+    var install = document.createElement("button");
+    install.type = "button";
+    install.className = "primary";
+    install.id = "dInstall";
+    install.textContent = "Install";
+    bar.appendChild(back);
+    bar.appendChild(install);
+    var h = document.createElement("h2");
+    h.textContent = repo.repo || "repo";
+    var path = document.createElement("div");
+    path.className = "path";
+    path.textContent = (repo.owner || "") + "/" + (repo.repo || "");
+    var stats = document.createElement("div");
+    stats.className = "detail-stats";
+    var star = document.createElement("span");
+    star.className = "badge";
+    star.textContent = "★ " + (repo.stars || 0);
+    stats.appendChild(star);
+    var p = document.createElement("p");
+    p.className = "detail-lead";
+    p.textContent = cleanDesc(repo.description) || "No description on GitHub yet.";
+    body.appendChild(bar);
+    body.appendChild(makeIconEl({ name: repo.repo, github_owner: repo.owner, github_repo: repo.repo }, "64px"));
+    body.appendChild(h);
+    body.appendChild(path);
+    body.appendChild(stats);
+    body.appendChild(p);
+    paintDiscover(discoverHits);
+  }
+
+  function runDiscover() {
+    var qEl = gd("discoverQ");
+    var q = qEl && qEl.value ? qEl.value.replace(/^\s+|\s+$/g, "") : "";
+    if (!q) {
+      showError("Enter a search query");
+      return;
+    }
+    var host = gd("discoverResults");
+    if (host) host.innerHTML = "<p class=\"hint discover-empty\">Searching GitHub…</p>";
+    invoke("discover_search", { q: q, category: discoverChip })
+      .then(function (rows) {
+        discoverHits = rows && rows.length ? rows : [];
+        paintDiscover(discoverHits);
+      })
+      .catch(function (e) {
+        if (host) host.innerHTML = "";
+        showError(e && e.message ? e.message : e);
+      });
+  }
+
+  function installDiscover(repo) {
+    if (!repo) return;
+    invoke("discover_assets", { owner: repo.owner, repo: repo.repo })
+      .then(function (rel) {
+        var assets = (rel && rel.assets) || [];
+        var rec = null;
+        var i;
+        for (i = 0; i < assets.length; i++) {
+          if (assets[i].recommended && !assets[i].is_checksum) {
+            rec = assets[i];
+            break;
+          }
+        }
+        if (!rec) {
+          for (i = 0; i < assets.length; i++) {
+            if (!assets[i].is_checksum) {
+              rec = assets[i];
+              break;
+            }
+          }
+        }
+        if (rec) {
+          return invoke("start_download", {
+            url: rec.url,
+            filename: rec.name,
+            owner: repo.owner,
+            repo: repo.repo,
+            description: repo.description,
+            extract: /\.(zip|tar\.gz|tgz|tar\.xz)$/i.test(rec.name)
+          });
+        }
+        if (rel && rel.source_zip_url) {
+          return invoke("start_download", {
+            url: rel.source_zip_url,
+            filename: repo.repo + "-src.zip",
+            owner: repo.owner,
+            repo: repo.repo,
+            description: repo.description,
+            extract: true
+          });
+        }
+        throw new Error("No installable release for this repository");
+      })
+      .then(function () {
+        setStatus("Download started", "done");
+      })
+      .catch(function (e) {
+        showError(e && e.message ? e.message : e);
+      });
   }
 
   function launchTool(tool, confirm) {
@@ -613,6 +823,18 @@
       if (tool) showDetail(tool);
       return;
     }
+    var dcard = ev.target.closest ? ev.target.closest("[data-discover]") : null;
+    if (dcard) {
+      var key = dcard.getAttribute("data-discover") || "";
+      var parts = key.split("/");
+      var hit = null;
+      var di;
+      for (di = 0; di < discoverHits.length; di++) {
+        if (discoverHits[di].owner === parts[0] && discoverHits[di].repo === parts[1]) hit = discoverHits[di];
+      }
+      if (hit) showDiscoverDetail(hit);
+      return;
+    }
     var btn = ev.target.closest ? ev.target.closest("button, a") : null;
     if (!btn) return;
     var id = btn.id || "";
@@ -627,6 +849,7 @@
     if (id === "discoverNav" || nav === "discover") {
       if (ev.preventDefault) ev.preventDefault();
       setPane("discover");
+      paintDiscover(discoverHits);
       return;
     }
     if (id === "settingsClose" || id === "closeDetail" || id === "dBack") {
@@ -638,6 +861,10 @@
     if (id === "dLaunch") {
       var sel = findTool(selectedId);
       if (sel) launchTool(sel, false);
+      return;
+    }
+    if (id === "dInstall") {
+      if (pendingDiscover) installDiscover(pendingDiscover);
       return;
     }
     if (id === "viewGrid") {
@@ -720,6 +947,31 @@
 
   onReady(function () {
     mountIcons();
+    var form = gd("discoverForm");
+    if (form) {
+      form.addEventListener("submit", function (ev) {
+        if (ev.preventDefault) ev.preventDefault();
+        if (window.__gdBound) return;
+        runDiscover();
+      });
+    }
+    var chips = gd("discoverChips");
+    if (chips) {
+      chips.addEventListener("click", function (ev) {
+        if (window.__gdBound) return;
+        var b = ev.target.closest ? ev.target.closest("button[data-chip]") : null;
+        if (!b) return;
+        discoverChip = b.getAttribute("data-chip") || "all";
+        var all = chips.querySelectorAll("button");
+        var i;
+        for (i = 0; i < all.length; i++) {
+          if (all[i].classList) {
+            if (all[i] === b) all[i].classList.add("active");
+            else all[i].classList.remove("active");
+          }
+        }
+      });
+    }
     setTimeout(function () {
       if (!window.__gdBound) fallbackBoot();
     }, 0);

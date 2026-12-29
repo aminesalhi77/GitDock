@@ -1,5 +1,5 @@
 /* GitDock UI — no framework. */
-const BUILD = "0.1.4";
+const BUILD = "0.1.5";
 const ICONS = {
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
   list: '<svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
@@ -53,6 +53,7 @@ const state = {
   discoverOpen: false,
   discoverChip: "all",
   discoverHits: [],
+  discoverPick: null,
   lastDownload: null,
   dlTimer: null,
 };
@@ -301,7 +302,7 @@ function initials(name) {
   return (a + b).toUpperCase();
 }
 
-function cleanDesc(s) {
+function cleanDesc(s, max) {
   let x = String(s || "");
   x = x.replace(/<<<<<<<[^\n]*\n?/g, "").replace(/^=======\s*$/gm, "").replace(/>>>>>>>[^\n]*\n?/g, "");
   x = x.replace(/<[^>]+>/g, " ");
@@ -311,7 +312,8 @@ function cleanDesc(s) {
   x = x.replace(/https?:\/\/\S+/g, "");
   x = x.replace(/[#*_>`|]+/g, " ");
   x = x.replace(/\s+/g, " ").trim();
-  if (x.length > 140) x = `${x.slice(0, 137)}…`;
+  const cap = max || 140;
+  if (x.length > cap) x = `${x.slice(0, cap - 1)}…`;
   return x;
 }
 
@@ -462,23 +464,26 @@ function applyFallbackIcon(icon, tool) {
   icon.append(mark.firstChild, mono);
 }
 
+function repoLogoUrls(owner, repo) {
+  if (!owner || !repo) return [];
+  const base = `https://raw.githubusercontent.com/${owner}/${repo}/HEAD`;
+  return [
+    `${base}/logo.png`,
+    `${base}/logo.svg`,
+    `${base}/icon.png`,
+    `${base}/icon.svg`,
+    `${base}/assets/logo.png`,
+    `${base}/static/${repo}-logo.png`,
+    `${base}/static/logo.png`,
+    `${base}/${repo}-logo.png`,
+    `${base}/images/logo.png`,
+  ];
+}
+
 function iconCandidates(tool) {
   const c = [];
-  if (tool.icon_path) c.push(`/api/icon?id=${encodeURIComponent(tool.id)}`);
-  const o = tool.github_owner;
-  const r = tool.github_repo;
-  if (o && r) {
-    const base = `https://raw.githubusercontent.com/${o}/${r}/HEAD`;
-    c.push(
-      `${base}/logo.png`,
-      `${base}/logo.svg`,
-      `${base}/icon.png`,
-      `${base}/assets/logo.png`,
-      `${base}/static/${r}-logo.png`,
-      `${base}/static/logo.png`
-    );
-  }
-  if (o) c.push(`https://github.com/${o}.png?size=80`);
+  if (tool.icon_path && tool.id) c.push(`/api/icon?id=${encodeURIComponent(tool.id)}`);
+  repoLogoUrls(tool.github_owner, tool.github_repo).forEach((u) => c.push(u));
   return c;
 }
 
@@ -498,7 +503,7 @@ function makeIcon(tool, size) {
   img.alt = "";
   let i = 0;
   img.src = list[0];
-  if (tool.icon_path) {
+  if (tool.icon_path && tool.id) {
     invokeCmd("tool_icon", { id: tool.id }).then((u) => { if (u) img.src = u; }).catch(() => {});
   }
   img.addEventListener("error", () => {
@@ -606,28 +611,79 @@ function renderGrid() {
 }
 
 function select(tool) {
+  state.discoverPick = null;
   state.selected = tool;
   renderGrid();
+  renderDetail();
+}
+
+function closeDetail() {
+  state.selected = null;
+  state.discoverPick = null;
+  renderDetail();
+  if (state.pane === "discover") renderDiscoverResults(state.discoverHits);
+  else renderGrid();
+}
+
+function selectDiscover(repo) {
+  state.selected = null;
+  state.discoverPick = repo;
+  renderDiscoverResults(state.discoverHits);
   renderDetail();
 }
 
 function renderDetail() {
   const pane = document.getElementById("detail");
   const body = document.getElementById("detailBody");
-  const tool = state.selected;
   if (!pane || !body) return;
-  if (!tool) {
-    pane.classList.add("hidden");
+  pane.classList.remove("hidden");
+  if (state.discoverPick) {
+    const repo = state.discoverPick;
+    pane.classList.add("open");
+    const stars = Number(repo.stars || 0).toLocaleString();
+    const desc = cleanDesc(repo.description, 420) || "No description on GitHub yet.";
+    body.innerHTML = `
+      <div class="detail-bar">
+        <button type="button" class="ghost" id="dBack">Return</button>
+        <button type="button" class="primary" id="dInstall">Install</button>
+      </div>
+      <div id="dIcon"></div>
+      <h2>${escapeHtml(repo.repo)}</h2>
+      <div class="path">${escapeHtml(repo.owner)}/${escapeHtml(repo.repo)}</div>
+      <div class="detail-stats">
+        <span class="badge">★ ${escapeHtml(stars)}</span>
+        ${repo.license ? `<span class="badge">${escapeHtml(repo.license)}</span>` : ""}
+        ${repo.latest_tag ? `<span class="badge">${escapeHtml(repo.latest_tag)}</span>` : `<span class="badge">GitHub</span>`}
+      </div>
+      <p class="detail-lead">${escapeHtml(desc)}</p>
+    `;
+    const dIcon = document.getElementById("dIcon");
+    if (dIcon) {
+      dIcon.replaceWith(makeIcon({
+        name: repo.repo,
+        github_owner: repo.owner,
+        github_repo: repo.repo,
+      }, "64px"));
+    }
+    const dBack = document.getElementById("dBack");
+    if (dBack) dBack.onclick = () => closeDetail();
+    const dInstall = document.getElementById("dInstall");
+    if (dInstall) dInstall.onclick = () => installDiscover(repo);
     return;
   }
-  pane.classList.remove("hidden");
+  const tool = state.selected;
+  if (!tool) {
+    pane.classList.remove("open");
+    return;
+  }
+  pane.classList.add("open");
   const gh = tool.github_owner && tool.github_repo
     ? `${escapeHtml(tool.github_owner)}/${escapeHtml(tool.github_repo)}`
     : "—";
   const clones = tool.clone_count && tool.clone_count > 1 ? `${tool.clone_count} clones` : "unique";
   body.innerHTML = `
     <div class="detail-bar">
-      <button type="button" class="ghost" id="dBack">Back</button>
+      <button type="button" class="ghost" id="dBack">Return</button>
       <button type="button" class="primary" id="dLaunch"><span class="ico" data-icon="play"></span>Launch</button>
     </div>
     <div id="dIcon"></div>
@@ -640,11 +696,11 @@ function renderDetail() {
       ${tool.clone_count > 1 ? `<span class="badge clone">${escapeHtml(String(tool.clone_count))} clones</span>` : ""}
       ${tool.trusted ? "" : `<span class="badge warn">untrusted</span>`}
     </div>
-    <p>${escapeHtml(cleanDesc(tool.description) || "No description")}</p>
+    <p class="detail-lead">${escapeHtml(cleanDesc(tool.description, 360) || "No description")}</p>
     <dl class="kv">
       <dt>GitHub</dt><dd>${gh}</dd>
       <dt>Clones</dt><dd>${escapeHtml(clones)}</dd>
-      <dt>Command</dt><dd>${escapeHtml(tool.launch_command || "(open README / folder)")}</dd>
+      <dt>Command</dt><dd>${escapeHtml(tool.launch_command || "(none)")}</dd>
       <dt>Confidence</dt><dd>${Number(tool.confidence_score).toFixed(2)}</dd>
     </dl>
     <label class="field">Working directory
@@ -662,7 +718,7 @@ function renderDetail() {
   const dLaunch = document.getElementById("dLaunch");
   if (dLaunch) dLaunch.onclick = () => tryLaunch(tool);
   const dBack = document.getElementById("dBack");
-  if (dBack) dBack.onclick = () => { state.selected = null; renderDetail(); renderGrid(); };
+  if (dBack) dBack.onclick = () => closeDetail();
   const dPin = document.getElementById("dPin");
   if (dPin) dPin.onclick = () => pin(tool);
   const dFav = document.getElementById("dFav");
@@ -730,7 +786,7 @@ async function tryLaunch(tool) {
   } catch (err) {
     if (err.status === 403) {
       state.pendingLaunch = tool;
-      document.getElementById("modalCmd").textContent = tool.launch_command || "(open README / GitHub)";
+      document.getElementById("modalCmd").textContent = tool.launch_command || "(none)";
       document.getElementById("modal").classList.remove("hidden");
       return;
     }
@@ -903,8 +959,17 @@ function hideRate() {
   if (banner) banner.classList.add("hidden");
 }
 
+function syncSearchPlaceholder() {
+  const search = el("search");
+  if (!search) return;
+  search.placeholder = state.pane === "discover" ? "Search GitHub repositories" : "Search tools";
+}
+
 function setPane(name) {
-  state.pane = name || "grid";
+  const next = name || "grid";
+  if (next !== "discover") state.discoverPick = null;
+  if (next !== "grid") state.selected = null;
+  state.pane = next;
   state.discoverOpen = state.pane === "discover";
   const show = (id, on) => {
     const n = el(id);
@@ -914,16 +979,18 @@ function setPane(name) {
   show("settingsView", state.pane === "settings");
   const grid = el("grid");
   const empty = el("empty");
+  const detail = el("detail");
+  if (detail) detail.classList.remove("hidden");
   if (state.pane === "settings") {
     try { fillSettings(); } catch (e) { showError(e.message || String(e)); }
+    if (detail) detail.classList.remove("open");
   }
   if (state.pane === "grid") {
     renderGrid();
   } else {
     if (grid) grid.classList.add("hidden");
     if (empty) empty.classList.add("hidden");
-    const detail = el("detail");
-    if (detail) detail.classList.add("hidden");
+    if (state.pane !== "discover" && detail) detail.classList.remove("open");
   }
   document.querySelectorAll("#nav button, #nav a").forEach((b) => {
     const nav = b.getAttribute("data-nav");
@@ -933,7 +1000,14 @@ function setPane(name) {
   });
   const sb = el("settingsBtn");
   if (sb) sb.classList.toggle("active", state.pane === "settings");
-  if (state.pane === "discover" && !state.discoverHits.length) renderDiscoverResults([]);
+  syncSearchPlaceholder();
+  if (state.pane === "discover") {
+    const search = el("search");
+    const dq = el("discoverQ");
+    if (search && dq && search.value && !dq.value) dq.value = search.value;
+    renderDiscoverResults(state.discoverHits);
+  }
+  renderDetail();
   try {
     if (state.pane === "grid" && (location.hash === "#settingsView" || location.hash === "#discover")) {
       if (history.replaceState) {
@@ -974,57 +1048,49 @@ function renderDiscoverResults(rows) {
   host.innerHTML = "";
   if (!rows || !rows.length) {
     const p = document.createElement("p");
-    p.className = "hint";
-    p.textContent = "No repositories yet. Search is opt-in and does not run until you press Search.";
+    p.className = "hint discover-empty";
+    p.textContent = "Search GitHub for public repositories. Results show repo logos and stars — not your local dock.";
     host.appendChild(p);
     return;
   }
+  const pick = state.discoverPick;
   rows.forEach((repo) => {
     const card = document.createElement("article");
-    card.className = "repo-card";
-    const h = document.createElement("h3");
-    h.textContent = `${repo.owner} / ${repo.repo}`;
-    const owner = document.createElement("div");
-    owner.className = "owner";
-    owner.textContent = `${repo.owner} · ★ ${repo.stars || 0}${repo.license ? ` · ${repo.license}` : ""}`;
-    const desc = document.createElement("p");
-    desc.className = "hint";
-    desc.textContent = repo.description || "No description";
+    const selected = pick && pick.owner === repo.owner && pick.repo === repo.repo;
+    card.className = "card repo-hit" + (selected ? " selected" : "");
+    card.tabIndex = 0;
+    const name = document.createElement("div");
+    name.className = "card-name";
+    name.textContent = repo.repo;
+    const sub = document.createElement("div");
+    sub.className = "card-sub";
+    sub.textContent = `${repo.owner}/${repo.repo} · ★ ${Number(repo.stars || 0).toLocaleString()}`;
+    const desc = document.createElement("div");
+    desc.className = "card-desc";
+    desc.textContent = cleanDesc(repo.description) || "No description";
     const meta = document.createElement("div");
     meta.className = "card-meta";
-    if (repo.latest_tag) {
-      const tag = document.createElement("span");
-      tag.className = "badge";
-      tag.textContent = repo.latest_tag;
-      meta.appendChild(tag);
+    const star = document.createElement("span");
+    star.className = "badge";
+    star.textContent = `★ ${Number(repo.stars || 0).toLocaleString()}`;
+    meta.appendChild(star);
+    if (repo.license) {
+      const lic = document.createElement("span");
+      lic.className = "badge";
+      lic.textContent = repo.license;
+      meta.appendChild(lic);
     }
-    const dl = document.createElement("span");
-    dl.className = "badge";
-    dl.textContent = `${repo.latest_downloads || 0} downloads`;
-    meta.appendChild(dl);
-    const actions = document.createElement("div");
-    actions.className = "empty-actions";
-    const rel = document.createElement("button");
-    rel.type = "button";
-    rel.className = "primary";
-    rel.textContent = "Show assets";
-    rel.addEventListener("click", () => loadAssets(card, repo, rel));
-    const src = document.createElement("button");
-    src.type = "button";
-    src.className = "ghost";
-    src.textContent = "Source zip";
-    src.addEventListener("click", () => loadAssets(card, repo, rel, true));
-    actions.className = "repo-actions";
-    actions.append(rel, src);
-    const body = document.createElement("div");
-    body.className = "repo-body";
-    body.append(h, owner, desc, meta);
-    const row = document.createElement("div");
-    row.className = "repo-row";
-    row.append(body, actions);
-    const assets = document.createElement("div");
-    assets.className = "asset-list";
-    card.append(row, assets);
+    card.append(
+      makeIcon({ name: repo.repo, github_owner: repo.owner, github_repo: repo.repo }),
+      name,
+      sub,
+      desc,
+      meta
+    );
+    card.addEventListener("click", () => selectDiscover(repo));
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") selectDiscover(repo);
+    });
     host.appendChild(card);
   });
 }
@@ -1089,6 +1155,43 @@ async function loadAssets(card, repo, btn, wantSource) {
     else showError(msg);
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+async function installDiscover(repo) {
+  try {
+    const rel = await invokeCmd("discover_assets", { owner: repo.owner, repo: repo.repo });
+    const assets = (rel && rel.assets) || [];
+    const rec = assets.find((a) => a.recommended && !a.is_checksum)
+      || assets.find((a) => !a.is_checksum);
+    if (rec) {
+      const archive = /\.(zip|tar\.gz|tgz|tar\.xz)$/i.test(rec.name);
+      await beginDownload({
+        url: rec.url,
+        filename: rec.name,
+        owner: repo.owner,
+        repo: repo.repo,
+        description: repo.description,
+        extract: archive,
+      });
+      return;
+    }
+    if (rel && rel.source_zip_url) {
+      await beginDownload({
+        url: rel.source_zip_url,
+        filename: `${repo.repo}-${rel.tag || "source"}-src.zip`,
+        owner: repo.owner,
+        repo: repo.repo,
+        description: repo.description,
+        extract: true,
+      });
+      return;
+    }
+    showError("No installable release for this repository");
+  } catch (err) {
+    const msg = err.message || String(err);
+    if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
+    else showError(msg);
   }
 }
 
@@ -1161,8 +1264,13 @@ async function runDiscoverSearch(ev) {
   host.innerHTML = "<p class=\"hint\">Searching GitHub…</p>";
   try {
     const rows = await invokeCmd("discover_search", { q, category: state.discoverChip });
-    state.discoverHits = rows || [];
+    state.discoverHits = Array.isArray(rows) ? rows : [];
+    if (state.discoverPick) {
+      const still = state.discoverHits.some((r) => r.owner === state.discoverPick.owner && r.repo === state.discoverPick.repo);
+      if (!still) state.discoverPick = null;
+    }
     renderDiscoverResults(state.discoverHits);
+    renderDetail();
   } catch (err) {
     host.innerHTML = "";
     const msg = err.message || String(err);
@@ -1385,10 +1493,23 @@ function bind() {
   const search = el("search");
   if (search) {
     search.addEventListener("input", () => {
+      if (state.pane === "discover") {
+        const dq = el("discoverQ");
+        if (dq) dq.value = search.value;
+        return;
+      }
       state.query = search.value;
       state.tools = filterToolList(state.allTools, state.filter, state.query);
       renderGrid();
       loadTools();
+    });
+    search.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && state.pane === "discover") {
+        ev.preventDefault();
+        const dq = el("discoverQ");
+        if (dq) dq.value = search.value;
+        runDiscoverSearch();
+      }
     });
   }
   onClick("rescan", rescan);
@@ -1424,7 +1545,7 @@ function bind() {
   onClick("errorDismiss", clearError);
   onClick("viewGrid", () => applyView("grid"));
   onClick("viewList", () => applyView("list"));
-  onClick("closeDetail", () => { state.selected = null; renderDetail(); renderGrid(); });
+  onClick("closeDetail", closeDetail);
   onClick("modalCancel", () => { const m = el("modal"); if (m) m.classList.add("hidden"); });
   onClick("modalOk", confirmLaunch);
   const palIn = el("paletteInput");
