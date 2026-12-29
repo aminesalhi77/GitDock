@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::host::HostProfile;
-use crate::tool::{LaunchMode, RunIntent};
+use crate::tool::{Citation, LaunchMode, RunIntent};
 
 /// Deterministic launch plan for a checkout. Single argv; never guessed from an LLM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +10,7 @@ pub struct LaunchPlan {
     pub mode: LaunchMode,
     pub intent: RunIntent,
     pub caveat: Option<String>,
+    pub citations: Vec<Citation>,
 }
 
 impl LaunchPlan {
@@ -19,6 +20,7 @@ impl LaunchPlan {
             mode: LaunchMode::Gui,
             intent,
             caveat: Some(caveat.into()),
+            citations: Vec::new(),
         }
     }
 
@@ -28,7 +30,17 @@ impl LaunchPlan {
             mode,
             intent,
             caveat: None,
+            citations: Vec::new(),
         }
+    }
+
+    pub fn cite(mut self, kind: &str, path: Option<String>, note: impl Into<String>) -> Self {
+        self.citations.push(Citation {
+            kind: kind.into(),
+            path,
+            note: note.into(),
+        });
+        self
     }
 }
 
@@ -66,7 +78,8 @@ pub fn plan_manifest(facts: &RepoFacts, host: &HostProfile) -> LaunchPlan {
         return plan;
     }
     if facts.has_readme {
-        return LaunchPlan::inspect(RunIntent::DocsOnly, "Docs-only repository");
+        return LaunchPlan::inspect(RunIntent::DocsOnly, "Docs-only repository")
+            .cite("readme", Some("README.md".into()), "README present; no runnable manifest");
     }
     LaunchPlan::inspect(RunIntent::Unknown, "No runnable command for this repository")
 }
@@ -77,19 +90,26 @@ fn plan_godot(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
     let rel = rel_cwd(&facts.root, project_dir);
     let path_arg = if rel.is_empty() { ".".to_string() } else { rel };
     let caveat = godot_caveat(godot_file);
+    let cite_path = Some(if path_arg == "." {
+        "project.godot".into()
+    } else {
+        format!("{path_arg}/project.godot")
+    });
     if !host.has_godot() {
-        return Some(LaunchPlan::inspect(RunIntent::GuiGame, caveat));
+        return Some(
+            LaunchPlan::inspect(RunIntent::GuiGame, caveat)
+                .cite("file", cite_path, "Godot project; engine not on PATH"),
+        );
     }
     let mut parts = host.godot_argv();
     parts.push("--path".into());
     parts.push(path_arg);
     let command = join_argv(&parts);
-    Some(LaunchPlan {
-        command,
-        mode: LaunchMode::Gui,
-        intent: RunIntent::GuiGame,
-        caveat: None,
-    })
+    Some(
+        LaunchPlan::launch(command, LaunchMode::Gui, RunIntent::GuiGame)
+            .cite("file", cite_path, "Godot project")
+            .cite("host", None, "Godot binary present on PATH or Flatpak"),
+    )
 }
 
 fn godot_caveat(project: &Path) -> String {
@@ -114,22 +134,22 @@ fn plan_cargo(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
         return None;
     }
     if facts.cargo_workspace && !facts.cargo_default_run {
-        return Some(LaunchPlan::inspect(
-            RunIntent::Inspect,
-            "Cargo workspace — no default-run",
-        ));
+        return Some(
+            LaunchPlan::inspect(RunIntent::Inspect, "Cargo workspace — no default-run")
+                .cite("manifest", Some("Cargo.toml".into()), "[workspace] without default-run"),
+        );
     }
     if !host.cargo {
-        return Some(LaunchPlan::inspect(
-            RunIntent::Inspect,
-            "Rust project — install Cargo to run",
-        ));
+        return Some(
+            LaunchPlan::inspect(RunIntent::Inspect, "Rust project — install Cargo to run")
+                .cite("manifest", Some("Cargo.toml".into()), "Cargo package")
+                .cite("host", None, "cargo not on PATH"),
+        );
     }
-    Some(LaunchPlan::launch(
-        "cargo run".into(),
-        LaunchMode::Terminal,
-        RunIntent::Cli,
-    ))
+    Some(
+        LaunchPlan::launch("cargo run".into(), LaunchMode::Terminal, RunIntent::Cli)
+            .cite("manifest", Some("Cargo.toml".into()), "Cargo package"),
+    )
 }
 
 fn plan_node(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
@@ -142,27 +162,32 @@ fn plan_node(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
                 "Node project — install Node.js to run",
             ));
         };
-        return Some(LaunchPlan::launch(cmd, LaunchMode::Terminal, RunIntent::Cli));
+        return Some(
+            LaunchPlan::launch(cmd, LaunchMode::Terminal, RunIntent::Cli)
+                .cite("manifest", Some("package.json".into()), "bin"),
+        );
     }
     if facts.npm_start {
         if !host.npm && !host.node {
-            return Some(LaunchPlan::inspect(
-                RunIntent::DevServer,
-                "Node project — install npm to run",
-            ));
+            return Some(
+                LaunchPlan::inspect(RunIntent::DevServer, "Node project — install npm to run")
+                    .cite("manifest", Some("package.json".into()), "scripts.start"),
+            );
         }
-        return Some(LaunchPlan::launch(
-            "npm start".into(),
-            LaunchMode::Terminal,
-            RunIntent::DevServer,
-        ));
+        return Some(
+            LaunchPlan::launch("npm start".into(), LaunchMode::Terminal, RunIntent::DevServer)
+                .cite("manifest", Some("package.json".into()), "scripts.start"),
+        );
     }
     if facts.npm_dev {
         if !host.npm && !host.pnpm && !host.bun {
-            return Some(LaunchPlan::inspect(
-                RunIntent::DevServer,
-                "Web app — install npm to run the dev server",
-            ));
+            return Some(
+                LaunchPlan::inspect(
+                    RunIntent::DevServer,
+                    "Web app — install npm to run the dev server",
+                )
+                .cite("manifest", Some("package.json".into()), "scripts.dev"),
+            );
         }
         let cmd = if host.npm {
             "npm run dev"
@@ -171,11 +196,10 @@ fn plan_node(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
         } else {
             "bun run dev"
         };
-        return Some(LaunchPlan::launch(
-            cmd.into(),
-            LaunchMode::Terminal,
-            RunIntent::DevServer,
-        ));
+        return Some(
+            LaunchPlan::launch(cmd.into(), LaunchMode::Terminal, RunIntent::DevServer)
+                .cite("manifest", Some("package.json".into()), "scripts.dev"),
+        );
     }
     None
 }
@@ -185,16 +209,15 @@ fn plan_go(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
         return None;
     }
     if !host.go {
-        return Some(LaunchPlan::inspect(
-            RunIntent::Cli,
-            "Go project — install Go to run",
-        ));
+        return Some(
+            LaunchPlan::inspect(RunIntent::Cli, "Go project — install Go to run")
+                .cite("manifest", Some("go.mod".into()), "Go module"),
+        );
     }
-    Some(LaunchPlan::launch(
-        "go run .".into(),
-        LaunchMode::Terminal,
-        RunIntent::Cli,
-    ))
+    Some(
+        LaunchPlan::launch("go run .".into(), LaunchMode::Terminal, RunIntent::Cli)
+            .cite("manifest", Some("go.mod".into()), "Go module"),
+    )
 }
 
 fn plan_python(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
@@ -214,21 +237,23 @@ fn plan_python(facts: &RepoFacts, host: &HostProfile) -> Option<LaunchPlan> {
                 "Python project — install Python to run",
             ));
         };
-        return Some(LaunchPlan::launch(cmd, LaunchMode::Terminal, RunIntent::Cli));
+        return Some(
+            LaunchPlan::launch(cmd, LaunchMode::Terminal, RunIntent::Cli)
+                .cite("manifest", Some("pyproject.toml".into()), format!("[project.scripts] {script}")),
+        );
     }
     if facts.has_main_py {
         let py = if cfg!(windows) { "python" } else { "python3" };
         if !host.python3 {
-            return Some(LaunchPlan::inspect(
-                RunIntent::Cli,
-                "Python project — install Python to run",
-            ));
+            return Some(
+                LaunchPlan::inspect(RunIntent::Cli, "Python project — install Python to run")
+                    .cite("file", Some("main.py".into()), "Python entry"),
+            );
         }
-        return Some(LaunchPlan::launch(
-            format!("{py} main.py"),
-            LaunchMode::Terminal,
-            RunIntent::Cli,
-        ));
+        return Some(
+            LaunchPlan::launch(format!("{py} main.py"), LaunchMode::Terminal, RunIntent::Cli)
+                .cite("file", Some("main.py".into()), "Python entry"),
+        );
     }
     None
 }

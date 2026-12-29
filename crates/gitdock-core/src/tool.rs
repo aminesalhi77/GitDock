@@ -161,6 +161,18 @@ pub struct Tool {
     pub intent: RunIntent,
     #[serde(default)]
     pub caveat: Option<String>,
+    /// Read-only evidence for the run plan (paths + notes). Never includes file contents.
+    #[serde(default)]
+    pub citations: Vec<Citation>,
+}
+
+/// Deterministic evidence that produced a run plan. No file bodies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Citation {
+    pub kind: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    pub note: String,
 }
 
 fn default_clone_count() -> u32 {
@@ -193,6 +205,7 @@ impl Default for Tool {
             env_vars: BTreeMap::new(),
             intent: RunIntent::Unknown,
             caveat: None,
+            citations: Vec::new(),
         }
     }
 }

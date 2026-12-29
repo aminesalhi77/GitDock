@@ -7,7 +7,7 @@ use crate::git::{find_github_in_text, parse_github_remote, read_origin_from_git_
 use crate::hash::stable_id;
 use crate::host::HostProfile;
 use crate::paths::default_scan_roots;
-use crate::plan::{self, RepoFacts};
+use crate::plan::{self, LaunchPlan, RepoFacts};
 use crate::time::now_iso8601;
 use crate::tool::{
     detect_runtime, mark_duplicates, LaunchMode, RunIntent, Runtime, Tool, ToolKind,
@@ -426,8 +426,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .unwrap_or_else(|| "repo".into());
             (String::new(), name)
         });
-        let (launch_command, launch_mode, intent, caveat) =
-            launch_for_dir(&dir, info, &mut claimed_files, &host);
+        let plan = launch_for_dir(&dir, info, &mut claimed_files, &host);
         let name = if repo.is_empty() {
             dir.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -440,7 +439,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             tags.push("github".into());
         }
         tags.extend(language_tags(info));
-        extend_plan_tags(&mut tags, intent);
+        extend_plan_tags(&mut tags, plan.intent);
         tools.push(Tool {
             id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
             name,
@@ -454,10 +453,11 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .icon_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
-            launch_command,
-            launch_mode,
-            intent,
-            caveat,
+            launch_command: plan.command,
+            launch_mode: plan.mode,
+            intent: plan.intent,
+            caveat: plan.caveat,
+            citations: plan.citations,
             confidence_score: CONFIDENCE_HIGH_GIT,
             trusted: true,
             favorite: false,
@@ -491,8 +491,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
             continue;
         };
-        let (launch_command, launch_mode, intent, caveat) =
-            launch_for_dir(&dir, info, &mut claimed_files, &host);
+        let plan = launch_for_dir(&dir, info, &mut claimed_files, &host);
         let name = if repo.is_empty() {
             dir.file_name()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -501,7 +500,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             repo.clone()
         };
         let mut tags = vec!["repo".into(), "github".into(), "release".into()];
-        extend_plan_tags(&mut tags, intent);
+        extend_plan_tags(&mut tags, plan.intent);
         tools.push(Tool {
             id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
             name,
@@ -515,10 +514,11 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .icon_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
-            launch_command,
-            launch_mode,
-            intent,
-            caveat,
+            launch_command: plan.command,
+            launch_mode: plan.mode,
+            intent: plan.intent,
+            caveat: plan.caveat,
+            citations: plan.citations,
             confidence_score: CONFIDENCE_HIGH_RELEASE,
             trusted: true,
             favorite: false,
@@ -544,8 +544,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         let Some((owner, repo)) = preferred_github(&dir, &info.github_from_text) else {
             continue;
         };
-        let (launch_command, launch_mode, intent, caveat) =
-            launch_for_dir(&dir, info, &mut claimed_files, &host);
+        let plan = launch_for_dir(&dir, info, &mut claimed_files, &host);
         let name = dir
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
@@ -556,7 +555,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             CONFIDENCE_MED_MANIFEST
         };
         let mut tags = vec!["repo".into(), "github".into()];
-        extend_plan_tags(&mut tags, intent);
+        extend_plan_tags(&mut tags, plan.intent);
         tools.push(Tool {
             id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
             name,
@@ -570,10 +569,11 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 .icon_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
-            launch_command,
-            launch_mode,
-            intent,
-            caveat,
+            launch_command: plan.command,
+            launch_mode: plan.mode,
+            intent: plan.intent,
+            caveat: plan.caveat,
+            citations: plan.citations,
             confidence_score: score,
             trusted: false,
             favorite: false,
@@ -1355,26 +1355,27 @@ fn launch_for_dir(
     info: &DirInfo,
     claimed: &mut HashSet<PathBuf>,
     host: &HostProfile,
-) -> (String, LaunchMode, RunIntent, Option<String>) {
+) -> LaunchPlan {
     if let Some((cmd, mode, file)) = pick_binaries(dir, info, claimed) {
+        let path = file.as_ref().map(|p| p.to_string_lossy().into_owned());
         if let Some(p) = file {
             claimed.insert(p);
         }
-        return (cmd, mode, RunIntent::OpenProject, None);
+        return LaunchPlan::launch(cmd, mode, RunIntent::OpenProject)
+            .cite("file", path, "Executable or AppImage");
     }
     let facts = facts_from(dir, info);
     if facts.godot_project.is_some() {
-        let plan = plan::plan_manifest(&facts, host);
-        return (plan.command, plan.mode, plan.intent, plan.caveat);
+        return plan::plan_manifest(&facts, host);
     }
     if let Some((cmd, mode, file)) = pick_entry_scripts(dir, info, claimed) {
+        let path = file.as_ref().map(|p| p.to_string_lossy().into_owned());
         if let Some(p) = file {
             claimed.insert(p);
         }
-        return (cmd, mode, RunIntent::Cli, None);
+        return LaunchPlan::launch(cmd, mode, RunIntent::Cli).cite("file", path, "Entry script");
     }
-    let plan = plan::plan_manifest(&facts, host);
-    (plan.command, plan.mode, plan.intent, plan.caveat)
+    plan::plan_manifest(&facts, host)
 }
 
 fn facts_from(dir: &Path, info: &DirInfo) -> RepoFacts {
@@ -2387,14 +2388,15 @@ mod tests {
         let mut claimed = HashSet::new();
         let mut host = HostProfile::empty();
         host.cargo = true;
-        let (cmd, _, intent, _) = launch_for_dir(&dir, &info, &mut claimed, &host);
-        let lower = cmd.to_ascii_lowercase();
+        let plan = launch_for_dir(&dir, &info, &mut claimed, &host);
+        let lower = plan.command.to_ascii_lowercase();
         assert!(
             !lower.contains("helper.py") && !lower.contains("setup.py") && !lower.contains("readme"),
-            "random python/docs must not be Launch, got {cmd}"
+            "random python/docs must not be Launch, got {}",
+            plan.command
         );
-        assert_eq!(cmd, "cargo run");
-        assert_eq!(intent, RunIntent::Cli);
+        assert_eq!(plan.command, "cargo run");
+        assert_eq!(plan.intent, RunIntent::Cli);
         assert!(is_junk_launch(&dir.join("README.md")));
         assert!(is_junk_launch(&dir.join("setup.py")));
         assert!(!is_entry_script(&dir.join("helper.py"), "hello"));
@@ -2490,6 +2492,16 @@ CyberChef is a simple, intuitive web app for carrying out all manner of &quot;cy
             tool.caveat.as_deref().unwrap_or("").contains("install Godot"),
             "{:?}",
             tool.caveat
+        );
+        assert!(
+            tool.citations.iter().any(|c| c
+                .path
+                .as_deref()
+                .unwrap_or("")
+                .contains("project.godot")
+                || c.note.to_ascii_lowercase().contains("godot")),
+            "{:?}",
+            tool.citations
         );
         assert!(tool.tags.iter().any(|t| t == "godot"));
         assert_eq!(tool.runtime, Runtime::Godot);

@@ -4,7 +4,7 @@
 
 A cross-platform desktop application that scans the home directory, detects tools that came from GitHub, indexes them as launchable entries, shows them in a searchable icon grid (or compact list), and pins them as desktop / Start Menu / Applications entries.
 
-**Architecture:** `crates/gitdock-core` (scan, index, launch, pin) → Tauri v2 IPC in `src-tauri/` → HTML/CSS/JS UI in `src/`. Optional `gitdock serve` is a localhost HTTP fallback of the same UI, not the desktop app.
+**Architecture:** `crates/gitdock-core` (deterministic scan, HostProfile, LaunchPlan, SQLite index) → Tauri v2 IPC in `src-tauri/` → React + Vite + Tailwind + shadcn/ui in `src/`. Optional `gitdock serve` is a localhost HTTP fallback (`legacy/`), not the desktop app. The scanner never uses an LLM, never executes candidates, and never guesses `raw.githubusercontent.com` icon URLs.
 
 ## Desktop app (Tauri v2)
 

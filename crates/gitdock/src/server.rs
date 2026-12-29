@@ -12,10 +12,10 @@ use serde_json::json;
 
 const MAX_BODY: usize = 256 * 1024;
 
-const INDEX_HTML: &str = include_str!("../../../src/index.html");
-const APP_CSS: &str = include_str!("../../../src/app.css");
-const APP_JS: &str = include_str!("../../../src/app.js");
-const BOOTSTRAP_JS: &str = include_str!("../../../src/bootstrap.js");
+const INDEX_HTML: &str = include_str!("../../../legacy/index.html");
+const APP_CSS: &str = include_str!("../../../legacy/app.css");
+const APP_JS: &str = include_str!("../../../legacy/app.js");
+const BOOTSTRAP_JS: &str = include_str!("../../../legacy/bootstrap.js");
 
 pub fn run(cfg: AppConfig) -> Result<(), String> {
     let bind = cfg.bind.clone();
@@ -468,7 +468,8 @@ mod tests {
     fn ipc_http_js_command_parity() {
         let http = include_str!("server.rs");
         let tauri = include_str!("../../../src-tauri/src/lib.rs");
-        let js = include_str!("../../../src/app.js");
+        let js = include_str!("../../../src/lib/ipc.ts");
+        let legacy_js = include_str!("../../../legacy/app.js");
         for cmd in IPC_COMMANDS {
             assert!(
                 tauri.contains(&format!("fn {cmd}")),
@@ -476,7 +477,11 @@ mod tests {
             );
             assert!(
                 js.contains(&format!("\"{cmd}\"")),
-                "app.js missing {cmd}"
+                "ipc.ts missing {cmd}"
+            );
+            assert!(
+                legacy_js.contains(&format!("\"{cmd}\"")),
+                "legacy app.js missing {cmd}"
             );
         }
         for route in HTTP_ROUTES {
@@ -487,7 +492,8 @@ mod tests {
             "response headers must close without extra origin header"
         );
         assert!(http.contains("MAX_BODY"));
-        assert!(js.contains("extract: !!args.extract"));
+        assert!(js.contains("extract: !!args.extract") || js.contains("extract: !!args.extract"));
+        assert!(legacy_js.contains("extract: !!args.extract"));
         assert!(tauri.contains("extract: Option<bool>"));
         assert!(INDEX_HTML.contains("src=\"bootstrap.js\""));
         assert!(INDEX_HTML.contains("src=\"app.js\""));

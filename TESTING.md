@@ -38,7 +38,8 @@ Covered automatically:
 - Home scan skips `Pictures` and finds a clone under `Documents/GitHub`; `.local/share` is not fully walked when only `.local/bin` is allowed
 - GitHub-only scan indexes a `github.com` `.git` origin, skips GitLab origins and bare AppImages; extras flags bring those back
 - Home scan indexes `~/GitDock` from a Cargo.toml GitHub URL and `~/acme/cli` via a nested `.git` origin, without walking `Pictures`
-- Desktop UI is version 0.1.5: cards use a fallback-first monogram (local `tool_icon` only after decode) and never GitHub profile photos or guessed `raw.githubusercontent.com` URLs; click opens an animated Launch/Return panel (no X); Launch refuses README/random `.py`; empty Launch Inspects with a caveat; Discover Search queries GitHub and shows name + stars; click a hit for Install + Return
+- Desktop UI is version 0.2.0 (React + Vite + Tailwind + shadcn/ui): cards use a fallback-first monogram (local `tool_icon` only after decode) and never GitHub profile photos or guessed `raw.githubusercontent.com` URLs; click opens an animated Launch/Return panel (no X); Launch refuses README/random `.py`; empty Launch Inspects with a caveat; Discover Search queries GitHub and shows name + stars; click a hit for Install + Return
+- Index persists to `gitdock.sqlite` (WAL, versioned migrations) under the app data dir; tools, run plans, citations, trust/favorites, and scan history round-trip; legacy `index.json` is imported once
 - Nested `game/project.godot` is indexed as `gui-game`; missing Godot binary leaves Launch empty with “install Godot”; root `project.godot` launches `godot --path .` when the engine is on PATH
 - Cargo workspace without `default-run` Inspects; `package.json` `scripts.dev` is a `dev-server`; `pyproject.toml` `[project.scripts]` uses `uv run`; docs-only repos keep a `docs-only` badge
 - CyberChef-like HTML READMEs extract one prose sentence (no `[]()` crumbs); icon-less repos have no `icon_path`

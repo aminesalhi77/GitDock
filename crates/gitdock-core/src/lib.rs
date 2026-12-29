@@ -13,6 +13,7 @@ pub mod plan;
 pub mod platform;
 pub mod scan;
 pub mod service;
+pub mod store;
 pub mod time;
 pub mod tool;
 pub mod watch;
@@ -24,6 +25,7 @@ pub use index::ToolIndex;
 pub use plan::{LaunchPlan, RepoFacts};
 pub use scan::{scan, ScanOptions};
 pub use service::{AppState, ScanStatus};
+pub use store::{ScanRecord, Store, SCHEMA_VERSION};
 pub use tool::{
-    detect_runtime, mark_duplicates, LaunchMode, RunIntent, Runtime, Tool, ToolKind,
+    detect_runtime, mark_duplicates, Citation, LaunchMode, RunIntent, Runtime, Tool, ToolKind,
 };

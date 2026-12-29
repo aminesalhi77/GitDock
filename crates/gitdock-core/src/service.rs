@@ -16,6 +16,8 @@ use crate::discover::{
 use crate::error::{Error, Result};
 use crate::github::fetch_repo_meta;
 use crate::index::ToolIndex;
+use crate::store::{ScanRecord, Store};
+use crate::time::now_iso8601;
 use crate::launch::{
     launch, open_folder, open_in_editor, open_readme_or_github, open_url, repo_has_remote_updates,
 };
@@ -56,6 +58,7 @@ struct CacheEntry<T> {
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub index: Mutex<ToolIndex>,
+    store: Mutex<Store>,
     scan: Mutex<ScanStatus>,
     scanning: Mutex<bool>,
     search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
@@ -68,7 +71,24 @@ pub struct AppState {
 impl AppState {
     pub fn load() -> Self {
         let config = AppConfig::load().unwrap_or_default();
-        let index = ToolIndex::load().unwrap_or_default();
+        let mut store = match Store::open(&crate::paths::db_path()) {
+            Ok(s) => s,
+            Err(_) => Store::open_in_memory().expect("in-memory sqlite"),
+        };
+        let index = match store.load_index() {
+            Ok(idx) if !idx.tools.is_empty() => idx,
+            Ok(_) | Err(_) => {
+                let json = crate::paths::index_path();
+                if json.exists() {
+                    ToolIndex::load_from(&json).unwrap_or_default()
+                } else {
+                    ToolIndex::default()
+                }
+            }
+        };
+        if !index.tools.is_empty() {
+            let _ = store.replace_index(&index);
+        }
         let found = index.tools.len();
         let roots: Vec<String> = config
             .scan_roots_or_default()
@@ -95,6 +115,7 @@ impl AppState {
         Self {
             config: Mutex::new(config),
             index: Mutex::new(index),
+            store: Mutex::new(store),
             scan: Mutex::new(scan),
             scanning: Mutex::new(false),
             search_cache: Mutex::new(HashMap::new()),
@@ -103,6 +124,10 @@ impl AppState {
             download_busy: Mutex::new(false),
             download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
         }
+    }
+
+    fn persist(&self, idx: &ToolIndex) -> Result<()> {
+        self.store.lock().unwrap().replace_index(idx)
     }
 
     fn github_token(&self) -> Option<String> {
@@ -208,13 +233,23 @@ impl AppState {
             enrich_github(&mut tools);
         }
         let found = tools.len();
+        let started = now_iso8601();
         let save_err = {
             let mut idx = self.index.lock().unwrap();
             idx.upsert_scanned(tools);
             idx.prune_missing();
-            idx.save().err()
+            self.persist(&idx).err()
         };
-        if let Some(e) = save_err {
+        let rec = ScanRecord {
+            id: 0,
+            started_at: started,
+            finished_at: Some(now_iso8601()),
+            found: found as i64,
+            roots_json: serde_json::to_string(&self.effective_roots()).unwrap_or_else(|_| "[]".into()),
+            error: save_err.as_ref().map(|e| e.to_string()),
+        };
+        let hist_err = self.store.lock().unwrap().record_scan(&rec).err();
+        if let Some(e) = save_err.or(hist_err) {
             let mut s = self.scan.lock().unwrap();
             s.status = "error".into();
             s.message = format!("scan save failed: {e}");
@@ -248,7 +283,7 @@ impl AppState {
         if !tool.trusted && confirm {
             let mut idx = self.index.lock().unwrap();
             idx.set_trusted(id, true);
-            idx.save()?;
+            self.persist(&idx)?;
         }
         Ok(())
     }
@@ -268,7 +303,7 @@ impl AppState {
         let mut idx = self.index.lock().unwrap();
         let next = favorite.unwrap_or_else(|| idx.get(id).map(|t| !t.favorite).unwrap_or(true));
         if idx.set_favorite(id, next) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(next)
         } else {
             Err(Error::new("unknown tool"))
@@ -278,7 +313,7 @@ impl AppState {
     pub fn set_trusted(&self, id: &str, trusted: bool) -> Result<bool> {
         let mut idx = self.index.lock().unwrap();
         if idx.set_trusted(id, trusted) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(trusted)
         } else {
             Err(Error::new("unknown tool"))
@@ -288,7 +323,7 @@ impl AppState {
     pub fn forget(&self, id: &str) -> Result<()> {
         let mut idx = self.index.lock().unwrap();
         if idx.forget(id) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(())
         } else {
             Err(Error::new("unknown tool"))
@@ -326,7 +361,7 @@ impl AppState {
     ) -> Result<()> {
         let mut idx = self.index.lock().unwrap();
         if idx.set_launch_opts(id, working_dir, env_vars) {
-            idx.save()?;
+            self.persist(&idx)?;
             Ok(())
         } else {
             Err(Error::new("unknown tool"))
@@ -359,7 +394,10 @@ impl AppState {
                 }
             }
         }
-        self.index.lock().unwrap().save()?;
+        {
+            let idx = self.index.lock().unwrap();
+            self.persist(&idx)?;
+        }
         Ok(marked)
     }
 
@@ -498,7 +536,7 @@ impl AppState {
                     let save_err = {
                         let mut idx = st.index.lock().unwrap();
                         idx.insert_tool(tool);
-                        idx.save().err()
+                        st.persist(&idx).err()
                     };
                     let mut p = st.download.lock().unwrap();
                     p.path = Some(path.to_string_lossy().into_owned());
