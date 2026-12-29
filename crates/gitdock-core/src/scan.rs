@@ -1325,7 +1325,15 @@ fn first_paragraph(text: &str) -> Option<String> {
     let mut buf = String::new();
     for line in text.lines() {
         let t = line.trim();
-        if t.starts_with('#') {
+        if t.starts_with('#')
+            || t.starts_with("<<<<<<<")
+            || t.starts_with(">>>>>>>")
+            || t == "======="
+            || t.starts_with('<')
+            || t.starts_with("![")
+            || t.starts_with("[![")
+            || t.starts_with("[!")
+        {
             continue;
         }
         if t.is_empty() {
@@ -1344,6 +1352,11 @@ fn first_paragraph(text: &str) -> Option<String> {
             break;
         }
     }
+    let buf: String = buf
+        .chars()
+        .filter(|c| *c != '<' && *c != '>')
+        .collect();
+    let buf = buf.trim().to_string();
     if buf.is_empty() {
         None
     } else {
@@ -1701,5 +1714,14 @@ mod tests {
         assert_eq!(b, vec!["/opt/My App/bin".to_string(), "--flag".to_string()]);
         let c = split_exec(r#"/bin/echo 100%%"#);
         assert_eq!(c, vec!["/bin/echo".to_string(), "100%".to_string()]);
+    }
+
+    #[test]
+    fn first_paragraph_skips_conflict_html_and_badges() {
+        let t = "<<<<<<< HEAD\n=======\n>>>>>>> x\n<h1 align=\"center\">no</h1>\n![logo](static/x.png)\n\nA modern native system monitor.\n";
+        assert_eq!(
+            first_paragraph(t).as_deref(),
+            Some("A modern native system monitor.")
+        );
     }
 }

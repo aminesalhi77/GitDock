@@ -38,7 +38,7 @@ Covered automatically:
 - Home scan skips `Pictures` and finds a clone under `Documents/GitHub`; `.local/share` is not fully walked when only `.local/bin` is allowed
 - GitHub-only scan indexes a `github.com` `.git` origin, skips GitLab origins and bare AppImages; extras flags bring those back
 - Home scan indexes `~/GitDock` from a Cargo.toml GitHub URL and `~/acme/cli` via a nested `.git` origin, without walking `Pictures`
-- Desktop UI is version 0.1.2: Settings/Discover are real pages (`#settingsView` / `#discover`, including `:target` so they open without JS); `bootstrap.js` is ES5 and served by `gitdock serve`; `app.js` avoids `??` / optional-catch; scan/index/launch stay in Rust (`scan_now`)
+- Desktop UI is version 0.1.3: Discover/Settings overlay the home grid (not stacked under it); nav `active` follows the open pane; grid/list toggles; cards show logos (local icon or GitHub avatar) and open a detail pane with Back + Launch; launch is Rust `launch_tool`
 
 ## Tauri desktop
 

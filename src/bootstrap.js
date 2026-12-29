@@ -1,5 +1,4 @@
-/* GitDock boot — ES5. Hides the script-warning, applies theme, and
-   drives Settings / Discover / Rescan if app.js never binds. */
+/* GitDock boot — ES5. Theme, icons, exclusive panes, cards, launch. */
 (function () {
   try {
     document.documentElement.setAttribute("data-js", "1");
@@ -53,30 +52,38 @@
     play: '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
   };
 
+  var allTools = [];
+  var shownTools = [];
+  var currentPane = "grid";
+  var currentFilter = "all";
+  var viewMode = "grid";
+  var selectedId = null;
+  var pendingLaunch = null;
+  var configCache = { github_only: true };
+  var configReady = false;
+
   function gd(id) {
     return document.getElementById(id);
   }
 
-  function hasClass(n, name) {
-    return n && (" " + n.className + " ").indexOf(" " + name + " ") >= 0;
-  }
-
   function setHidden(id, yes) {
     var n = gd(id);
-    if (!n) return;
-    if (n.classList) {
-      if (yes) n.classList.add("hidden");
-      else n.classList.remove("hidden");
-      return;
-    }
-    if (yes && !hasClass(n, "hidden")) n.className = n.className + " hidden";
-    if (!yes && hasClass(n, "hidden")) {
-      n.className = n.className.replace(/\bhidden\b/g, "").replace(/\s+/g, " ");
-    }
+    if (!n || !n.classList) return;
+    if (yes) n.classList.add("hidden");
+    else n.classList.remove("hidden");
   }
 
-  function mountIcons() {
-    var nodes = document.querySelectorAll(".ico[data-icon]");
+  function clearHash() {
+    try {
+      if (location.hash === "#discover" || location.hash === "#settingsView") {
+        if (history.replaceState) history.replaceState(null, "", location.pathname + location.search);
+        else location.hash = "";
+      }
+    } catch (e) {}
+  }
+
+  function mountIcons(root) {
+    var nodes = (root || document).querySelectorAll(".ico[data-icon]");
     var i;
     for (i = 0; i < nodes.length; i++) {
       var name = nodes[i].getAttribute("data-icon");
@@ -84,10 +91,33 @@
     }
   }
 
+  function setNavActive() {
+    var items = document.querySelectorAll("#nav [data-nav], #nav [data-filter]");
+    var i;
+    for (i = 0; i < items.length; i++) {
+      var b = items[i];
+      var navName = b.getAttribute("data-nav");
+      var on = navName
+        ? navName === currentPane
+        : currentPane === "grid" && b.getAttribute("data-filter") === currentFilter;
+      if (b.classList) {
+        if (on) b.classList.add("active");
+        else b.classList.remove("active");
+      }
+    }
+    var sb = gd("settingsBtn");
+    if (sb && sb.classList) {
+      if (currentPane === "settings") sb.classList.add("active");
+      else sb.classList.remove("active");
+    }
+  }
+
   function setPane(name) {
-    setHidden("discover", name !== "discover");
-    setHidden("settingsView", name !== "settings");
-    if (name === "grid") {
+    currentPane = name || "grid";
+    setHidden("discover", currentPane !== "discover");
+    setHidden("settingsView", currentPane !== "settings");
+    if (currentPane === "grid") {
+      clearHash();
       var grid = gd("grid");
       var has = grid && grid.children && grid.children.length;
       setHidden("grid", !has);
@@ -95,21 +125,9 @@
     } else {
       setHidden("grid", true);
       setHidden("empty", true);
+      setHidden("detail", true);
     }
-    var nav = gd("nav");
-    if (nav) {
-      var buttons = nav.querySelectorAll("[data-nav], [data-filter]");
-      var j;
-      for (j = 0; j < buttons.length; j++) {
-        var b = buttons[j];
-        var navName = b.getAttribute("data-nav");
-        var on = navName ? navName === name : name === "grid";
-        if (b.classList) {
-          if (on && navName) b.classList.add("active");
-          else if (navName) b.classList.remove("active");
-        }
-      }
-    }
+    setNavActive();
   }
 
   function invoke(cmd, args) {
@@ -141,8 +159,7 @@
         data = { error: text };
       }
       if (!res.ok) {
-        var e = new Error((data && data.error) || res.statusText || "request failed");
-        throw e;
+        throw new Error((data && data.error) || res.statusText || "request failed");
       }
       return data;
     });
@@ -170,6 +187,16 @@
         body: JSON.stringify(args.config)
       }).then(parseJson);
     }
+    if (cmd === "launch_tool") {
+      return fetch("/api/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: args.id, confirm: !!args.confirm })
+      }).then(parseJson);
+    }
+    if (cmd === "tool_icon") {
+      return Promise.resolve("/api/icon?id=" + encodeURIComponent(args.id));
+    }
     return Promise.reject(new Error("GitDock backend is not running"));
   }
 
@@ -187,13 +214,111 @@
     if (dot) dot.className = "dot " + (cls || "idle");
   }
 
-  var allTools = [];
+  function cleanDesc(s) {
+    var x = String(s || "");
+    x = x.replace(/<<<<<<<[^\n]*\n?/g, "").replace(/^=======\s*$/gm, "").replace(/>>>>>>>[^\n]*\n?/g, "");
+    x = x.replace(/<[^>]+>/g, " ");
+    x = x.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+    x = x.replace(/\[[^\]]*\]\([^)]*\)/g, "");
+    x = x.replace(/\[![^\]]*/g, "");
+    x = x.replace(/https?:\/\/\S+/g, "");
+    x = x.replace(/[#*_>`|]+/g, " ");
+    x = x.replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+    if (x.length > 140) x = x.slice(0, 137) + "…";
+    return x;
+  }
+
+  function initials(name) {
+    var parts = String(name || "?").replace(/^\s+|\s+$/g, "").split(/[\s._-]+/);
+    var a = (parts[0] || "?").slice(0, 1);
+    var b = (parts[1] || "").slice(0, 1);
+    return (a + b).toUpperCase();
+  }
+
+  function makeIconEl(tool, size) {
+    var icon = document.createElement("div");
+    icon.className = "card-icon";
+    if (size) {
+      icon.style.width = size;
+      icon.style.height = size;
+    }
+    function fallback() {
+      icon.className = "card-icon fallback";
+      icon.innerHTML = "";
+      var span = document.createElement("span");
+      span.textContent = initials(tool.name);
+      icon.appendChild(span);
+    }
+    var src = null;
+    if (tool.icon_path) src = "/api/icon?id=" + encodeURIComponent(tool.id);
+    else if (tool.github_owner) src = "https://github.com/" + tool.github_owner + ".png?size=80";
+    if (!src) {
+      fallback();
+      return icon;
+    }
+    var img = document.createElement("img");
+    img.alt = "";
+    img.src = src;
+    img.onerror = fallback;
+    icon.appendChild(img);
+    return icon;
+  }
+
+  function updateCounts(list) {
+    var n = {
+      all: list.length,
+      favorites: 0,
+      cli: 0,
+      gui: 0,
+      appimages: 0,
+      repos: 0,
+      "needs-update": 0,
+      untrusted: 0
+    };
+    var i;
+    for (i = 0; i < list.length; i++) {
+      var t = list[i];
+      if (t.favorite) n.favorites += 1;
+      if (t.launch_mode === "terminal") n.cli += 1;
+      if (t.launch_mode === "gui") n.gui += 1;
+      if (t.kind === "appimage") n.appimages += 1;
+      if (t.kind === "repo") n.repos += 1;
+      if (!t.trusted) n.untrusted += 1;
+      if (t.tags && t.tags.indexOf("needs-update") >= 0) n["needs-update"] += 1;
+    }
+    var nodes = document.querySelectorAll(".nav-count");
+    for (i = 0; i < nodes.length; i++) {
+      var key = nodes[i].getAttribute("data-count");
+      nodes[i].textContent = n[key] || 0;
+    }
+  }
+
+  function applyViewButtons() {
+    var g = gd("viewGrid");
+    var l = gd("viewList");
+    if (g && g.classList) {
+      if (viewMode === "grid") g.classList.add("active");
+      else g.classList.remove("active");
+    }
+    if (l && l.classList) {
+      if (viewMode === "list") l.classList.add("active");
+      else l.classList.remove("active");
+    }
+  }
 
   function paintTools(rows) {
+    shownTools = rows || [];
     var grid = gd("grid");
     if (!grid) return;
     grid.innerHTML = "";
-    if (!rows || !rows.length) {
+    grid.className = viewMode === "list" ? "list" : "grid";
+    applyViewButtons();
+    if (currentPane !== "grid") {
+      setHidden("grid", true);
+      setHidden("empty", true);
+      return;
+    }
+    if (!shownTools.length) {
       setHidden("grid", true);
       setHidden("empty", false);
       return;
@@ -201,28 +326,58 @@
     setHidden("empty", true);
     setHidden("grid", false);
     var i;
-    for (i = 0; i < rows.length; i++) {
-      var tool = rows[i];
-      var card = document.createElement("article");
-      card.className = "card";
-      var name = document.createElement("div");
-      name.className = "card-name";
-      name.textContent = tool.name || tool.path || "tool";
-      var desc = document.createElement("div");
-      desc.className = "card-desc";
-      desc.textContent = tool.description || tool.path || "";
-      card.appendChild(name);
-      card.appendChild(desc);
-      grid.appendChild(card);
+    for (i = 0; i < shownTools.length; i++) {
+      var tool = shownTools[i];
+      var selected = selectedId && tool.id === selectedId;
+      if (viewMode === "list") {
+        var row = document.createElement("article");
+        row.className = "row" + (selected ? " selected" : "");
+        row.setAttribute("data-tool-id", tool.id);
+        var body = document.createElement("div");
+        body.className = "row-body";
+        var nm = document.createElement("div");
+        nm.className = "card-name";
+        nm.textContent = tool.name || "tool";
+        var path = document.createElement("div");
+        path.className = "row-path";
+        path.textContent = tool.path || "";
+        body.appendChild(nm);
+        body.appendChild(path);
+        var go = document.createElement("button");
+        go.type = "button";
+        go.className = "primary row-launch";
+        go.setAttribute("data-launch", tool.id);
+        go.textContent = "Launch";
+        row.appendChild(makeIconEl(tool, "36px"));
+        row.appendChild(body);
+        row.appendChild(go);
+        grid.appendChild(row);
+      } else {
+        var card = document.createElement("article");
+        card.className = "card" + (selected ? " selected" : "");
+        card.setAttribute("data-tool-id", tool.id);
+        var name = document.createElement("div");
+        name.className = "card-name";
+        name.textContent = tool.name || "tool";
+        var desc = document.createElement("div");
+        desc.className = "card-desc";
+        desc.textContent = cleanDesc(tool.description) || tool.path || "";
+        card.appendChild(makeIconEl(tool));
+        card.appendChild(name);
+        card.appendChild(desc);
+        grid.appendChild(card);
+      }
     }
   }
 
   function renderTools(rows) {
     allTools = rows && rows.length ? rows : [];
-    paintTools(allTools);
+    updateCounts(allTools);
+    applyFilter(currentFilter, true);
   }
 
-  function applyFilter(filter) {
+  function applyFilter(filter, keepPane) {
+    currentFilter = filter || "all";
     var titles = {
       all: "No tools yet",
       favorites: "No favorites",
@@ -234,28 +389,94 @@
       untrusted: "Nothing untrusted"
     };
     var title = gd("emptyTitle");
-    if (title && titles[filter]) title.textContent = titles[filter];
-    setPane("grid");
-    if (!allTools.length) return;
+    if (title && titles[currentFilter]) title.textContent = titles[currentFilter];
+    if (!keepPane) setPane("grid");
+    else setNavActive();
     var shown = [];
     var i;
     for (i = 0; i < allTools.length; i++) {
-      var t = allTools[i];
-      if (filter === "favorites" && !t.favorite) continue;
-      if (filter === "cli" && t.launch_mode !== "terminal") continue;
-      if (filter === "gui" && t.launch_mode !== "gui") continue;
-      if (filter === "appimages" && t.kind !== "appimage") continue;
-      if (filter === "repos" && t.kind !== "repo") continue;
-      if (filter === "untrusted" && t.trusted) continue;
-      if (filter === "needs-update" && !(t.tags && t.tags.indexOf("needs-update") >= 0)) continue;
-      shown.push(t);
-    }
-    if (!shown.length) {
-      paintTools([]);
-      if (title && titles[filter]) title.textContent = titles[filter];
-      return;
+      var x = allTools[i];
+      if (currentFilter === "favorites" && !x.favorite) continue;
+      if (currentFilter === "cli" && x.launch_mode !== "terminal") continue;
+      if (currentFilter === "gui" && x.launch_mode !== "gui") continue;
+      if (currentFilter === "appimages" && x.kind !== "appimage") continue;
+      if (currentFilter === "repos" && x.kind !== "repo") continue;
+      if (currentFilter === "untrusted" && x.trusted) continue;
+      if (currentFilter === "needs-update" && !(x.tags && x.tags.indexOf("needs-update") >= 0)) continue;
+      shown.push(x);
     }
     paintTools(shown);
+  }
+
+  function findTool(id) {
+    var i;
+    for (i = 0; i < allTools.length; i++) {
+      if (allTools[i].id === id) return allTools[i];
+    }
+    return null;
+  }
+
+  function closeDetail() {
+    selectedId = null;
+    setHidden("detail", true);
+    paintTools(shownTools);
+  }
+
+  function showDetail(tool) {
+    selectedId = tool.id;
+    var pane = gd("detail");
+    var body = gd("detailBody");
+    if (!pane || !body) return;
+    pane.classList.remove("hidden");
+    body.innerHTML = "";
+    var bar = document.createElement("div");
+    bar.className = "detail-bar";
+    var back = document.createElement("button");
+    back.type = "button";
+    back.className = "ghost";
+    back.id = "dBack";
+    back.textContent = "Back";
+    var launch = document.createElement("button");
+    launch.type = "button";
+    launch.className = "primary";
+    launch.id = "dLaunch";
+    launch.innerHTML = '<span class="ico" data-icon="play"></span>Launch';
+    bar.appendChild(back);
+    bar.appendChild(launch);
+    var h = document.createElement("h2");
+    h.textContent = tool.name || "tool";
+    var path = document.createElement("div");
+    path.className = "path";
+    path.textContent = tool.path || "";
+    var p = document.createElement("p");
+    p.textContent = cleanDesc(tool.description) || "No description";
+    body.appendChild(bar);
+    body.appendChild(makeIconEl(tool, "64px"));
+    body.appendChild(h);
+    body.appendChild(path);
+    body.appendChild(p);
+    mountIcons(body);
+    paintTools(shownTools);
+  }
+
+  function launchTool(tool, confirm) {
+    if (!tool || !tool.id) return;
+    invoke("launch_tool", { id: tool.id, confirm: !!confirm })
+      .then(function () {
+        setStatus("Launched " + (tool.name || "tool"), "done");
+      })
+      .catch(function (e) {
+        var msg = String(e && e.message ? e.message : e);
+        if (msg.indexOf("untrusted") >= 0) {
+          pendingLaunch = tool;
+          var modal = gd("modal");
+          var cmd = gd("modalCmd");
+          if (cmd) cmd.textContent = tool.launch_command || tool.path || "";
+          if (modal && modal.classList) modal.classList.remove("hidden");
+          return;
+        }
+        showError(msg);
+      });
   }
 
   function fillSettings(cfg) {
@@ -273,10 +494,7 @@
     check("optOtherGit", cfg.include_other_git);
     check("optLocalApps", cfg.include_local_apps);
     check("optGithubOnly", cfg.github_only !== false);
-    val(
-      "optRoots",
-      (cfg.scan_roots && cfg.scan_roots.join) ? cfg.scan_roots.join("\n") : ""
-    );
+    val("optRoots", cfg.scan_roots && cfg.scan_roots.join ? cfg.scan_roots.join("\n") : "");
     val("optDownloadDir", cfg.download_dir);
     val("optToken", cfg.github_token);
   }
@@ -302,9 +520,6 @@
     cfg.github_token = tok ? tok.value.replace(/^\s+|\s+$/g, "") : cfg.github_token || "";
     return cfg;
   }
-
-  var configCache = { github_only: true };
-  var configReady = false;
 
   function rescan() {
     setStatus("Scanning…", "scanning");
@@ -362,23 +577,55 @@
 
   document.addEventListener("click", function (ev) {
     if (window.__gdBound) return;
+    var launchBtn = ev.target.closest ? ev.target.closest("[data-launch]") : null;
+    if (launchBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var lt = findTool(launchBtn.getAttribute("data-launch"));
+      if (lt) launchTool(lt, false);
+      return;
+    }
+    var card = ev.target.closest ? ev.target.closest("[data-tool-id]") : null;
+    if (card && gd("grid") && gd("grid").contains(card)) {
+      var tool = findTool(card.getAttribute("data-tool-id"));
+      if (tool) showDetail(tool);
+      return;
+    }
     var btn = ev.target.closest ? ev.target.closest("button, a") : null;
     if (!btn) return;
     var id = btn.id || "";
     var nav = btn.getAttribute("data-nav");
     var filter = btn.getAttribute("data-filter");
     if (id === "settingsBtn" || id === "settingsNav" || id === "emptyConfigure" || nav === "settings") {
+      if (ev.preventDefault) ev.preventDefault();
       setPane("settings");
       fillSettings(configCache);
       return;
     }
     if (id === "discoverNav" || nav === "discover") {
+      if (ev.preventDefault) ev.preventDefault();
       setPane("discover");
       return;
     }
-    if (id === "settingsClose") {
+    if (id === "settingsClose" || id === "closeDetail" || id === "dBack") {
       if (ev.preventDefault) ev.preventDefault();
-      setPane("grid");
+      if (id === "dBack" || id === "closeDetail") closeDetail();
+      else setPane("grid");
+      return;
+    }
+    if (id === "dLaunch") {
+      var sel = findTool(selectedId);
+      if (sel) launchTool(sel, false);
+      return;
+    }
+    if (id === "viewGrid") {
+      viewMode = "grid";
+      paintTools(shownTools);
+      return;
+    }
+    if (id === "viewList") {
+      viewMode = "list";
+      paintTools(shownTools);
       return;
     }
     if (id === "settingsSave") {
@@ -419,6 +666,17 @@
         .catch(function (e) {
           showError(e && e.message ? e.message : e);
         });
+      return;
+    }
+    if (id === "modalOk") {
+      setHidden("modal", true);
+      if (pendingLaunch) launchTool(pendingLaunch, true);
+      pendingLaunch = null;
+      return;
+    }
+    if (id === "modalCancel") {
+      setHidden("modal", true);
+      pendingLaunch = null;
       return;
     }
     if (filter) {

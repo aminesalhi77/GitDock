@@ -1,5 +1,5 @@
 /* GitDock UI — no framework. */
-const BUILD = "0.1.2";
+const BUILD = "0.1.3";
 const ICONS = {
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
   list: '<svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>',
@@ -301,6 +301,20 @@ function initials(name) {
   return (a + b).toUpperCase();
 }
 
+function cleanDesc(s) {
+  let x = String(s || "");
+  x = x.replace(/<<<<<<<[^\n]*\n?/g, "").replace(/^=======\s*$/gm, "").replace(/>>>>>>>[^\n]*\n?/g, "");
+  x = x.replace(/<[^>]+>/g, " ");
+  x = x.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+  x = x.replace(/\[[^\]]*\]\([^)]*\)/g, "");
+  x = x.replace(/\[![^\]]*/g, "");
+  x = x.replace(/https?:\/\/\S+/g, "");
+  x = x.replace(/[#*_>`|]+/g, " ");
+  x = x.replace(/\s+/g, " ").trim();
+  if (x.length > 140) x = `${x.slice(0, 137)}…`;
+  return x;
+}
+
 function runtimeLabel(tool) {
   const key = (tool.runtime || "").toString().toLowerCase();
   return RUNTIME_LABEL[key] || (tool.launch_mode === "terminal" ? "CLI" : tool.kind);
@@ -455,16 +469,22 @@ function makeIcon(tool, size) {
     icon.style.width = size;
     icon.style.height = size;
   }
+  const img = document.createElement("img");
+  img.alt = "";
+  let src = "";
   if (tool.icon_path) {
-    const img = document.createElement("img");
-    img.alt = "";
-    img.src = `/api/icon?id=${encodeURIComponent(tool.id)}`;
-    invokeCmd("tool_icon", { id: tool.id }).then((src) => { if (src) img.src = src; }).catch(() => applyFallbackIcon(icon, tool));
-    img.addEventListener("error", () => applyFallbackIcon(icon, tool));
-    icon.appendChild(img);
-  } else {
-    applyFallbackIcon(icon, tool);
+    src = `/api/icon?id=${encodeURIComponent(tool.id)}`;
+    invokeCmd("tool_icon", { id: tool.id }).then((u) => { if (u) img.src = u; }).catch(() => applyFallbackIcon(icon, tool));
+  } else if (tool.github_owner) {
+    src = `https://github.com/${tool.github_owner}.png?size=80`;
   }
+  if (!src) {
+    applyFallbackIcon(icon, tool);
+    return icon;
+  }
+  img.src = src;
+  img.addEventListener("error", () => applyFallbackIcon(icon, tool));
+  icon.appendChild(img);
   return icon;
 }
 
@@ -533,7 +553,12 @@ function renderGrid() {
       path.className = "row-path";
       path.textContent = tool.path;
       body.append(name, path);
-      el.append(makeIcon(tool, "36px"), body, metaBits(tool));
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "primary row-launch";
+      go.textContent = "Launch";
+      go.addEventListener("click", (ev) => { ev.stopPropagation(); tryLaunch(tool); });
+      el.append(makeIcon(tool, "36px"), body, go);
       bindCard(el, tool);
       grid.appendChild(el);
       return;
@@ -541,18 +566,12 @@ function renderGrid() {
     const el = document.createElement("article");
     el.className = "card" + (state.selected && state.selected.id === tool.id ? " selected" : "");
     el.tabIndex = 0;
-    if (state.selected && state.selected.id === tool.id) {
-      const sel = document.createElement("span");
-      sel.className = "badge sel";
-      sel.textContent = "Selected";
-      el.appendChild(sel);
-    }
     const name = document.createElement("div");
     name.className = "card-name";
     name.textContent = tool.name;
     const desc = document.createElement("div");
     desc.className = "card-desc";
-    desc.textContent = tool.description || tool.path;
+    desc.textContent = cleanDesc(tool.description) || tool.path;
     el.append(makeIcon(tool), name, metaBits(tool), desc);
     bindCard(el, tool);
     grid.appendChild(el);
@@ -580,6 +599,10 @@ function renderDetail() {
     : "—";
   const clones = tool.clone_count && tool.clone_count > 1 ? `${tool.clone_count} clones` : "unique";
   body.innerHTML = `
+    <div class="detail-bar">
+      <button type="button" class="ghost" id="dBack">Back</button>
+      <button type="button" class="primary" id="dLaunch"><span class="ico" data-icon="play"></span>Launch</button>
+    </div>
     <div id="dIcon"></div>
     <h2>${escapeHtml(tool.name)}</h2>
     <div class="path">${escapeHtml(tool.path)}</div>
@@ -590,7 +613,7 @@ function renderDetail() {
       ${tool.clone_count > 1 ? `<span class="badge clone">${escapeHtml(String(tool.clone_count))} clones</span>` : ""}
       ${tool.trusted ? "" : `<span class="badge warn">untrusted</span>`}
     </div>
-    <p>${escapeHtml(tool.description || "No description")}</p>
+    <p>${escapeHtml(cleanDesc(tool.description) || "No description")}</p>
     <dl class="kv">
       <dt>GitHub</dt><dd>${gh}</dd>
       <dt>Clones</dt><dd>${escapeHtml(clones)}</dd>
@@ -601,7 +624,6 @@ function renderDetail() {
       <input id="dWorkdir" type="text" value="${escapeHtml(tool.working_dir || "")}" placeholder="optional" />
     </label>
     <div class="actions">
-      <button type="button" class="primary" id="dLaunch"><span class="ico" data-icon="play"></span>Launch</button>
       <button type="button" class="ghost" id="dPin">Create desktop icon</button>
       <button type="button" class="ghost" id="dFav">${tool.favorite ? "Remove favorite" : "Add favorite"}</button>
       <button type="button" class="ghost" id="dEditor">Open in editor</button>
@@ -610,10 +632,16 @@ function renderDetail() {
   mountIcons(body);
   const dIcon = document.getElementById("dIcon");
   if (dIcon) dIcon.replaceWith(makeIcon(tool, "64px"));
-  document.getElementById("dLaunch").onclick = () => tryLaunch(tool);
-  document.getElementById("dPin").onclick = () => pin(tool);
-  document.getElementById("dFav").onclick = () => favorite(tool);
-  document.getElementById("dEditor").onclick = () => editor(tool);
+  const dLaunch = document.getElementById("dLaunch");
+  if (dLaunch) dLaunch.onclick = () => tryLaunch(tool);
+  const dBack = document.getElementById("dBack");
+  if (dBack) dBack.onclick = () => { state.selected = null; renderDetail(); renderGrid(); };
+  const dPin = document.getElementById("dPin");
+  if (dPin) dPin.onclick = () => pin(tool);
+  const dFav = document.getElementById("dFav");
+  if (dFav) dFav.onclick = () => favorite(tool);
+  const dEditor = document.getElementById("dEditor");
+  if (dEditor) dEditor.onclick = () => editor(tool);
   const wd = document.getElementById("dWorkdir");
   wd.addEventListener("change", () => {
     invokeCmd("set_launch_opts", { id: tool.id, working_dir: wd.value.trim() || null, env_vars: tool.env_vars || {} })
@@ -867,8 +895,10 @@ function setPane(name) {
   } else {
     if (grid) grid.classList.add("hidden");
     if (empty) empty.classList.add("hidden");
+    const detail = el("detail");
+    if (detail) detail.classList.add("hidden");
   }
-  document.querySelectorAll("#nav button").forEach((b) => {
+  document.querySelectorAll("#nav button, #nav a").forEach((b) => {
     const nav = b.getAttribute("data-nav");
     const filter = b.getAttribute("data-filter");
     if (nav) b.classList.toggle("active", nav === state.pane);
