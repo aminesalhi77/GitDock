@@ -851,16 +851,13 @@ pub fn download_asset(
     } else {
         dest
     };
-    let done_msg = match checksum_state {
-        "verified" => "Download complete (SHA-256 verified)",
-        "unverified" => "Download complete — checksum file present but could not be verified",
-        _ => "Download complete",
-    };
+    // Not "done": the caller still has to insert the tool into the index.
+    // Emitting done here made the UI stop polling before the download was indexed.
     on_progress(&DownloadProgress {
-        status: "done".into(),
+        status: "indexing".into(),
         bytes: 0,
         total: 0,
-        message: done_msg.into(),
+        message: "Indexing as untrusted".into(),
         path: Some(final_path.to_string_lossy().into_owned()),
         checksum: checksum_state.into(),
     });

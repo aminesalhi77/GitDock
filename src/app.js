@@ -56,6 +56,7 @@ const state = {
   discoverPick: null,
   lastDownload: null,
   dlTimer: null,
+  lastScanError: "",
 };
 
 function el(id) {
@@ -365,7 +366,12 @@ function filterToolList(all, filter, q) {
   return list.filter((t) => {
     if (!matchFilter(t, filter || "all")) return false;
     if (!ql) return true;
-    return fuzzy(t.name, ql) || fuzzy(t.path, ql) || (t.tags || []).some((tag) => fuzzy(tag, ql));
+    const gh = `${t.github_owner || ""}/${t.github_repo || ""}`;
+    return fuzzy(t.name, ql)
+      || fuzzy(t.path, ql)
+      || fuzzy(t.runtime, ql)
+      || fuzzy(gh, ql)
+      || (t.tags || []).some((tag) => fuzzy(tag, ql));
   });
 }
 
@@ -395,6 +401,7 @@ function renderEmpty() {
     repos: ["No repos", "GitHub clones under your scan roots appear here."],
   };
   const scanning = state.lastStatus && state.lastStatus.status === "scanning";
+  empty.classList.toggle("scanning", !!scanning);
   const title = el("emptyTitle");
   const body = el("emptyBody");
   if (titles[state.filter]) {
@@ -481,10 +488,7 @@ function repoLogoUrls(owner, repo) {
 }
 
 function iconCandidates(tool) {
-  const c = [];
-  if (tool.icon_path && tool.id) c.push(`/api/icon?id=${encodeURIComponent(tool.id)}`);
-  repoLogoUrls(tool.github_owner, tool.github_repo).forEach((u) => c.push(u));
-  return c;
+  return repoLogoUrls(tool.github_owner, tool.github_repo);
 }
 
 function makeIcon(tool, size) {
@@ -495,23 +499,38 @@ function makeIcon(tool, size) {
     icon.style.height = size;
   }
   const list = iconCandidates(tool);
-  if (!list.length) {
-    applyFallbackIcon(icon, tool);
-    return icon;
-  }
   const img = document.createElement("img");
   img.alt = "";
   let i = 0;
-  img.src = list[0];
-  if (tool.icon_path && tool.id) {
-    invokeCmd("tool_icon", { id: tool.id }).then((u) => { if (u) img.src = u; }).catch(() => {});
-  }
+  const show = (url) => {
+    icon.classList.remove("fallback");
+    if (!icon.contains(img)) {
+      icon.innerHTML = "";
+      icon.appendChild(img);
+    }
+    img.src = url;
+  };
   img.addEventListener("error", () => {
     i += 1;
     if (i < list.length) img.src = list[i];
     else applyFallbackIcon(icon, tool);
   });
-  icon.appendChild(img);
+  const startRemote = () => {
+    if (!list.length) applyFallbackIcon(icon, tool);
+    else {
+      i = 0;
+      show(list[0]);
+    }
+  };
+  if (tool.icon_path && tool.id) {
+    applyFallbackIcon(icon, tool);
+    invokeCmd("tool_icon", { id: tool.id }).then((u) => {
+      if (u) show(u);
+      else startRemote();
+    }).catch(startRemote);
+    return icon;
+  }
+  startRemote();
   return icon;
 }
 
@@ -604,7 +623,7 @@ function renderGrid() {
     const desc = document.createElement("div");
     desc.className = "card-desc";
     desc.textContent = cleanDesc(tool.description) || "";
-    el.append(makeIcon(tool), name, sub, desc);
+    el.append(makeIcon(tool), name, sub, desc, metaBits(tool));
     bindCard(el, tool);
     grid.appendChild(el);
   });
@@ -894,7 +913,13 @@ async function loadStatus() {
     if (st) st.textContent = s.message || s.status;
     if (dot) dot.className = "dot " + (s.status || "idle");
     if (s.status === "error" || s.error) {
-      showError(s.error || s.message || "Scan failed");
+      const msg = s.error || s.message || "Scan failed";
+      if (state.lastScanError !== msg) {
+        state.lastScanError = msg;
+        showError(msg);
+      }
+    } else {
+      state.lastScanError = "";
     }
     if (!state.tools.length && !state.discoverOpen) renderGrid();
     return s;
@@ -926,7 +951,10 @@ async function rescan() {
 async function pollUntilIdle() {
   for (let i = 0; i < 120; i += 1) {
     const s = await loadStatus();
-    if (!s) return;
+    if (!s) {
+      await new Promise((r) => setTimeout(r, 400));
+      continue;
+    }
     if (s.status !== "scanning") {
       if (s.status !== "error" && !s.error) clearError();
       await loadTools();
@@ -1243,8 +1271,11 @@ async function pollDownload() {
         clearInterval(state.dlTimer);
         state.dlTimer = null;
         if (p.status === "error") showError(p.message);
+        else toast("Download cancelled");
       }
     } catch (err) {
+      clearInterval(state.dlTimer);
+      state.dlTimer = null;
       showError(err.message || String(err));
     }
   };
@@ -1272,7 +1303,7 @@ async function runDiscoverSearch(ev) {
     renderDiscoverResults(state.discoverHits);
     renderDetail();
   } catch (err) {
-    host.innerHTML = "";
+    host.innerHTML = "<p class=\"hint discover-empty\">Search failed. Try again, or add a GitHub token in Settings if you hit the rate limit.</p>";
     const msg = err.message || String(err);
     if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
     else showError(msg);
