@@ -199,7 +199,8 @@ mod tests {
         let v = cfg.export_public();
         let json = serde_json::to_string(&v).unwrap();
         assert!(!json.contains("ghp_secret_value_do_not_leak"));
-        assert!(!json.contains("github_token"));
+        assert!(v.get("github_token").is_none());
+        assert!(!json.contains("\"github_token\":"));
         assert_eq!(v["github_token_set"], true);
         let dbg = format!("{cfg:?}");
         assert!(!dbg.contains("ghp_secret_value_do_not_leak"));

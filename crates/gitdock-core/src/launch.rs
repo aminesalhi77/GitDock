@@ -207,27 +207,34 @@ pub fn open_url(url: &str) -> Result<()> {
 }
 
 pub fn open_readme_or_github(tool: &Tool) -> Result<LaunchOutcome> {
-    let dir = if Path::new(&tool.path).is_dir() {
-        PathBuf::from(&tool.path)
+    let path = Path::new(&tool.path);
+    let dir = if path.is_dir() {
+        Some(path.to_path_buf())
+    } else if path.is_file() {
+        path.parent().map(Path::to_path_buf)
     } else {
-        Path::new(&tool.path)
-            .parent()
-            .unwrap_or_else(|| Path::new(&tool.path))
-            .to_path_buf()
+        None
     };
-    for name in ["README.md", "README", "readme.md", "README.txt"] {
-        let p = dir.join(name);
-        if p.is_file() {
-            open_path(&p)?;
-            return Ok(LaunchOutcome::OpenedReadme);
+    if let Some(dir) = dir.as_ref() {
+        for name in ["README.md", "README", "readme.md", "README.txt"] {
+            let p = dir.join(name);
+            if p.is_file() {
+                open_path(&p)?;
+                return Ok(LaunchOutcome::OpenedReadme);
+            }
         }
     }
     if let Some(url) = tool.github_url() {
         open_url(&url)?;
         return Ok(LaunchOutcome::OpenedGitHub);
     }
-    open_path(&dir)?;
-    Ok(LaunchOutcome::OpenedReadme)
+    if let Some(dir) = dir {
+        open_path(&dir)?;
+        return Ok(LaunchOutcome::OpenedReadme);
+    }
+    Err(Error::new(
+        "nothing to launch: empty command and no README or GitHub URL",
+    ))
 }
 
 pub fn open_folder(tool: &Tool) -> Result<()> {
