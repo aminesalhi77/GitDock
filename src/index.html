@@ -9,26 +9,11 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%23C45C26'/%3E%3Cpath fill='none' stroke='%23F5F4F0' stroke-width='2.2' d='M8 20h16M10 20V12a6 6 0 0 1 12 0v8'/%3E%3Ccircle cx='16' cy='11' r='2' fill='%23F5F4F0'/%3E%3C/svg%3E"
     />
-    <script>
-      (function () {
-        try { document.documentElement.setAttribute("data-js", "1"); } catch (e) {}
-        var t = null, a = null;
-        try {
-          t = localStorage.getItem("gitdock.theme");
-          a = localStorage.getItem("gitdock.accent");
-        } catch (e) {}
-        var dark = t === "dark" || ((t === null || t === "system") && window.matchMedia("(prefers-color-scheme: dark)").matches);
-        if (t === "light") dark = false;
-        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-        var accents = ["terracotta", "ocean", "forest", "amber", "violet", "slate", "system"];
-        if (!a || accents.indexOf(a) === -1) a = "terracotta";
-        document.documentElement.setAttribute("data-accent", a);
-      })();
-    </script>
+    <script src="bootstrap.js"></script>
   </head>
   <body>
-    <div id="jsWarn" class="banner js-warn hidden" role="status">
-      GitDock UI scripts did not load. Use the desktop app (`npm run tauri dev`).
+    <div id="jsWarn" class="banner js-warn" role="status">
+      Scanning needs the GitDock desktop app. Settings and Discover still open from the sidebar.
     </div>
     <div id="app">
       <aside class="sidebar">
@@ -81,12 +66,12 @@
             <span class="ico" data-icon="shield"></span>Untrusted
             <span class="nav-count" data-count="untrusted">0</span>
           </button>
-          <button type="button" id="discoverNav" data-nav="discover">
+          <a href="#discover" id="discoverNav" data-nav="discover">
             <span class="ico" data-icon="compass"></span>Discover
-          </button>
-          <button type="button" id="settingsNav" data-nav="settings">
+          </a>
+          <a href="#settingsView" id="settingsNav" data-nav="settings">
             <span class="ico" data-icon="settings"></span>Settings
-          </button>
+          </a>
         </nav>
         <div class="sidebar-foot">
           <button type="button" id="themeBtn" class="ghost" title="Toggle theme">
@@ -95,9 +80,9 @@
           <button type="button" id="updatesBtn" class="ghost" title="Check git remotes for updates">
             <span class="ico" data-icon="refresh"></span>Check updates
           </button>
-          <button type="button" id="settingsBtn" class="ghost" title="Settings">
+          <a href="#settingsView" id="settingsBtn" class="ghost" title="Settings">
             <span class="ico" data-icon="settings"></span>Settings
-          </button>
+          </a>
         </div>
       </aside>
       <section class="main">
@@ -239,7 +224,7 @@
                 </fieldset>
               </section>
               <div class="modal-actions">
-                <button type="button" class="ghost" id="settingsClose">Back</button>
+                <a href="#" class="ghost" id="settingsClose">Back</a>
                 <button type="button" class="primary" id="settingsSave">Save and rescan</button>
               </div>
             </div>
@@ -261,7 +246,7 @@
               <p id="emptyRootsLabel" class="hint hidden">Scanned folders</p>
               <ul id="emptyRoots" class="empty-roots hidden"></ul>
               <div class="empty-actions">
-                <button type="button" class="ghost" id="emptyConfigure">Open Settings</button>
+                <a href="#settingsView" class="ghost" id="emptyConfigure">Open Settings</a>
                 <button type="button" class="primary" id="emptyRescan">Rescan</button>
               </div>
             </div>
@@ -298,106 +283,6 @@
         </div>
       </div>
     </div>
-    <script>
-      (function () {
-        if (!Element.prototype.closest) {
-          Element.prototype.closest = function (sel) {
-            var node = this;
-            while (node && node.nodeType === 1) {
-              if (node.matches && node.matches(sel)) return node;
-              if (node.msMatchesSelector && node.msMatchesSelector(sel)) return node;
-              node = node.parentElement;
-            }
-            return null;
-          };
-        }
-        function gd(id) { return document.getElementById(id); }
-        function gdHide(id, yes) {
-          var n = gd(id);
-          if (!n) return;
-          var has = (" " + n.className + " ").indexOf(" hidden ") >= 0;
-          if (yes && !has) n.className = n.className + " hidden";
-          if (!yes && has) n.className = n.className.replace(/\bhidden\b/g, "").replace(/\s+/g, " ").replace(/^\s|\s$/g, "");
-        }
-        function gdPane(name) {
-          gdHide("discover", name !== "discover");
-          gdHide("settingsView", name !== "settings");
-          if (name === "grid") {
-            var grid = gd("grid");
-            var has = grid && grid.children && grid.children.length;
-            gdHide("grid", !has);
-            gdHide("empty", !!has);
-          } else {
-            gdHide("grid", true);
-            gdHide("empty", true);
-          }
-        }
-        function gdInvoke(cmd, args) {
-          var g = window.__TAURI__ || {};
-          var fn = (g.core && g.core.invoke) || g.invoke;
-          if (!fn && window.__TAURI_INTERNALS__) fn = window.__TAURI_INTERNALS__.invoke;
-          if (typeof fn === "function") return fn(cmd, args || {});
-          if (cmd === "scan_now") return fetch("/api/scan", { method: "POST" });
-          if (cmd === "list_tools") {
-            return fetch("/api/tools?q=&filter=" + encodeURIComponent((args && args.filter) || "all")).then(function (r) { return r.json(); });
-          }
-          return Promise.reject(new Error("GitDock backend is not running"));
-        }
-        document.addEventListener("click", function (ev) {
-          var btn = ev.target.closest ? ev.target.closest("button") : null;
-          if (!btn) return;
-          var id = btn.id || "";
-          var nav = btn.getAttribute("data-nav");
-          var filter = btn.getAttribute("data-filter");
-          if (id === "settingsBtn" || id === "settingsNav" || id === "emptyConfigure") {
-            gdPane("settings");
-            return;
-          }
-          if (id === "discoverNav" || nav === "discover") {
-            gdPane("discover");
-            return;
-          }
-          if (id === "settingsClose") {
-            gdPane("grid");
-            return;
-          }
-          if (filter) {
-            gdPane("grid");
-            var titles = {
-              all: "No tools yet",
-              favorites: "No favorites",
-              cli: "No CLI tools",
-              gui: "No GUI tools",
-              appimages: "No AppImages",
-              repos: "No repos",
-              "needs-update": "No updates",
-              untrusted: "Nothing untrusted"
-            };
-            var title = gd("emptyTitle");
-            if (title && titles[filter]) title.textContent = titles[filter];
-            return;
-          }
-          if (id === "rescan" || id === "emptyRescan") {
-            var st = gd("statusText");
-            if (st) st.textContent = "Scanning…";
-            var t2 = gd("emptyTitle");
-            if (t2) t2.textContent = "Scanning…";
-            gdInvoke("scan_now").then(function () {
-              return gdInvoke("list_tools", { filter: "all" });
-            }).then(function (rows) {
-              var n = rows && rows.length ? rows.length : 0;
-              if (st) st.textContent = n ? ("Found " + n + " tools") : "No tools found";
-            }).catch(function (e) {
-              if (st) st.textContent = "Scan failed";
-              var b = gd("errorBanner");
-              var tx = gd("errorText");
-              if (tx) tx.textContent = String(e && e.message ? e.message : e);
-              if (b) b.className = b.className.replace(/\bhidden\b/g, "");
-            });
-          }
-        });
-      })();
-    </script>
     <script src="app.js"></script>
   </body>
 </html>
