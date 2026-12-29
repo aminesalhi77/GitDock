@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GitDock</title>
+    <link rel="stylesheet" href="/app.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%23C45C26'/%3E%3Cpath fill='none' stroke='%23F5F4F0' stroke-width='2.2' d='M8 20h16M10 20V12a6 6 0 0 1 12 0v8'/%3E%3Ccircle cx='16' cy='11' r='2' fill='%23F5F4F0'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+            <rect rx="8" width="32" height="32" fill="currentColor" />
+            <path
+              fill="none"
+              stroke="#F5F4F0"
+              stroke-width="2.2"
+              d="M8 20h16M10 20V12a6 6 0 0 1 12 0v8"
+            />
+            <circle cx="16" cy="11" r="2" fill="#F5F4F0" />
+          </svg>
+          <div>
+            <div class="brand-name">GitDock</div>
+            <div class="brand-tag">Local GitHub tools</div>
+          </div>
+        </div>
+        <nav class="nav" id="nav">
+          <button data-filter="all" class="active">
+            <span class="ico" data-icon="grid"></span>All
+          </button>
+          <button data-filter="favorites">
+            <span class="ico" data-icon="star"></span>Favorites
+          </button>
+          <button data-filter="cli">
+            <span class="ico" data-icon="terminal"></span>CLI
+          </button>
+          <button data-filter="gui">
+            <span class="ico" data-icon="window"></span>GUI
+          </button>
+          <button data-filter="appimages">
+            <span class="ico" data-icon="box"></span>AppImages
+          </button>
+          <button data-filter="repos">
+            <span class="ico" data-icon="git"></span>Repos
+          </button>
+          <button data-filter="needs-update">
+            <span class="ico" data-icon="refresh"></span>Needs Update
+          </button>
+          <button data-filter="untrusted">
+            <span class="ico" data-icon="shield"></span>Untrusted
+          </button>
+        </nav>
+        <div class="sidebar-foot">
+          <button type="button" id="themeBtn" class="ghost" title="Toggle theme">
+            <span class="ico" data-icon="sun"></span>Theme
+          </button>
+          <button type="button" id="settingsBtn" class="ghost" title="Settings">
+            <span class="ico" data-icon="settings"></span>Settings
+          </button>
+        </div>
+      </aside>
+      <section class="main">
+        <header class="topbar">
+          <label class="search">
+            <span class="ico" data-icon="search"></span>
+            <input
+              id="search"
+              type="search"
+              placeholder="Search tools"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <kbd>/</kbd>
+          </label>
+          <div class="status" id="status">
+            <span class="dot idle"></span>
+            <span id="statusText">Ready</span>
+          </div>
+          <button type="button" id="rescan" class="primary">
+            <span class="ico" data-icon="refresh"></span>Rescan
+          </button>
+        </header>
+        <div class="workspace">
+          <div class="grid-wrap">
+            <div id="grid" class="grid"></div>
+            <div id="empty" class="empty hidden">
+              <svg class="empty-mark" viewBox="0 0 32 32" aria-hidden="true">
+                <rect rx="8" width="32" height="32" fill="currentColor" opacity="0.18" />
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  d="M8 20h16M10 20V12a6 6 0 0 1 12 0v8"
+                />
+              </svg>
+              <h2 id="emptyTitle">No tools yet</h2>
+              <p id="emptyBody">
+                GitDock looks through your home directory for GitHub clones, AppImages,
+                scripts, and desktop entries. Click Rescan after dropping a repo into
+                Projects, src, or Downloads.
+              </p>
+              <button type="button" class="primary" id="emptyRescan">Rescan</button>
+            </div>
+          </div>
+          <aside id="detail" class="detail hidden">
+            <button type="button" class="icon-btn close" id="closeDetail" title="Close">
+              <span class="ico" data-icon="x"></span>
+            </button>
+            <div id="detailBody"></div>
+          </aside>
+        </div>
+      </section>
+    </div>
+    <div id="menu" class="menu hidden" role="menu"></div>
+    <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3>Launch untrusted tool?</h3>
+        <p>This item is marked untrusted. Confirm the exact command before the first run.</p>
+        <pre id="modalCmd"></pre>
+        <div class="modal-actions">
+          <button type="button" class="ghost" id="modalCancel">Cancel</button>
+          <button type="button" class="primary" id="modalOk">Launch</button>
+        </div>
+      </div>
+    </div>
+    <div id="settings" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <h3>Settings</h3>
+        <label class="check">
+          <input type="checkbox" id="optUnknown" />
+          Include unknown executables in Downloads
+        </label>
+        <label class="check">
+          <input type="checkbox" id="optGithub" />
+          Fetch GitHub descriptions (opt-in, no local paths sent)
+        </label>
+        <p class="hint">
+          Scanning is read-only. GitDock never executes candidates during a scan and never
+          uploads telemetry.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="ghost" id="settingsClose">Close</button>
+          <button type="button" class="primary" id="settingsSave">Save</button>
+        </div>
+      </div>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>

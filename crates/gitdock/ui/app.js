@@ -1,0 +1,390 @@
+/* GitDock UI — no framework. */
+const ICONS = {
+  grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><polygon points="12 3 15 9 21 9.5 16.5 14 18 21 12 17.5 6 21 7.5 14 3 9.5 9 9"/></svg>',
+  terminal: '<svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  window: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="8" x2="21" y2="8"/></svg>',
+  box: '<svg viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.5 8.5L12 13l8.5-4.5"/><line x1="12" y1="21" x2="12" y2="13"/></svg>',
+  git: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="12" r="2"/><path d="M8 7v9"/><path d="M8 12h8"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+  shield: '<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V6l8-3z"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>',
+  sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.2" y1="4.2" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.8" y2="19.8"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.2" y1="19.8" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.8" y2="4.2"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+};
+
+const PALETTE = ["#c45c26", "#8c4a2f", "#b0892e", "#3f6f5a", "#3d5a73", "#6b4c7a", "#a34b1f", "#5c6b4a"];
+
+const state = {
+  tools: [],
+  filter: "all",
+  query: "",
+  selected: null,
+  pendingLaunch: null,
+  config: { include_unknown_executables: false, github_metadata: false, theme: "system" },
+};
+
+function mountIcons(root = document) {
+  root.querySelectorAll(".ico[data-icon]").forEach((el) => {
+    const name = el.getAttribute("data-icon");
+    el.innerHTML = ICONS[name] || "";
+  });
+}
+
+function applyTheme(theme) {
+  const dark =
+    theme === "dark" ||
+    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
+  if (!res.ok) {
+    const err = new Error((data && data.error) || res.statusText);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function hue(id) {
+  let h = 0;
+  for (let i = 0; i < id.length; i += 1) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+
+function initials(name) {
+  const parts = String(name || "?").trim().split(/[\s._-]+/).filter(Boolean);
+  const a = (parts[0] || "?").slice(0, 1);
+  const b = (parts[1] || parts[0] || "").slice(1, 2) || (parts[0] || "").slice(1, 2);
+  return (a + b).toUpperCase();
+}
+
+function renderGrid() {
+  const grid = document.getElementById("grid");
+  const empty = document.getElementById("empty");
+  grid.innerHTML = "";
+  if (!state.tools.length) {
+    empty.classList.remove("hidden");
+    const titles = {
+      favorites: ["No favorites", "Star a tool from the detail panel or the context menu."],
+      untrusted: ["Nothing untrusted", "Low-confidence binaries appear here when unknown executables are enabled."],
+      "needs-update": ["No updates", "Enable GitHub metadata in Settings to compare remote activity."],
+    };
+    const pair = titles[state.filter] || ["No tools yet", document.getElementById("emptyBody").dataset.default || ""];
+    if (titles[state.filter]) {
+      document.getElementById("emptyTitle").textContent = pair[0];
+      document.getElementById("emptyBody").textContent = pair[1];
+    } else {
+      document.getElementById("emptyTitle").textContent = "No tools yet";
+      document.getElementById("emptyBody").textContent =
+        "GitDock looks through your home directory for GitHub clones, AppImages, scripts, and desktop entries. Click Rescan after dropping a repo into Projects, src, or Downloads.";
+    }
+    return;
+  }
+  empty.classList.add("hidden");
+  state.tools.forEach((tool) => {
+    const el = document.createElement("article");
+    el.className = "card" + (state.selected && state.selected.id === tool.id ? " selected" : "");
+    el.tabIndex = 0;
+    const icon = document.createElement("div");
+    icon.className = "card-icon";
+    icon.style.background = hue(tool.id);
+    if (tool.icon_path) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = `/api/icon?id=${encodeURIComponent(tool.id)}`;
+      img.addEventListener("error", () => { img.remove(); icon.textContent = initials(tool.name); });
+      icon.appendChild(img);
+    } else {
+      icon.textContent = initials(tool.name);
+    }
+    const name = document.createElement("div");
+    name.className = "card-name";
+    name.textContent = tool.name;
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = tool.kind;
+    meta.appendChild(badge);
+    if (!tool.trusted) {
+      const u = document.createElement("span");
+      u.className = "badge warn";
+      u.textContent = "untrusted";
+      meta.appendChild(u);
+    }
+    if (tool.favorite) {
+      const s = document.createElement("span");
+      s.className = "star";
+      s.textContent = "★";
+      meta.appendChild(s);
+    }
+    el.append(icon, name, meta);
+    el.addEventListener("click", () => select(tool));
+    el.addEventListener("dblclick", () => tryLaunch(tool));
+    el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); select(tool); showMenu(ev.clientX, ev.clientY, tool); });
+    el.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") tryLaunch(tool);
+    });
+    grid.appendChild(el);
+  });
+}
+
+function select(tool) {
+  state.selected = tool;
+  renderGrid();
+  renderDetail();
+}
+
+function renderDetail() {
+  const pane = document.getElementById("detail");
+  const body = document.getElementById("detailBody");
+  const tool = state.selected;
+  if (!tool) {
+    pane.classList.add("hidden");
+    return;
+  }
+  pane.classList.remove("hidden");
+  const gh = tool.github_owner && tool.github_repo
+    ? `<a href="${escapeHtml(tool.remote_url || `https://github.com/${tool.github_owner}/${tool.github_repo}`)}" target="_blank" rel="noreferrer">${escapeHtml(tool.github_owner)}/${escapeHtml(tool.github_repo)}</a>`
+    : "<span class='muted'>No GitHub link</span>";
+  body.innerHTML = `
+    <div class="card-icon" style="background:${hue(tool.id)};width:64px;height:64px;border-radius:14px;display:grid;place-items:center;font-size:20px;font-weight:700;color:#fffefb">${escapeHtml(initials(tool.name))}</div>
+    <h2>${escapeHtml(tool.name)}</h2>
+    <div class="path">${escapeHtml(tool.path)}</div>
+    <p>${escapeHtml(tool.description || "No description")}</p>
+    <div class="card-meta"><span class="badge">${escapeHtml(tool.kind)}</span><span class="badge">${escapeHtml(tool.launch_mode)}</span><span class="badge">${Number(tool.confidence_score).toFixed(2)}</span></div>
+    <p>${gh}</p>
+    <div class="actions">
+      <button type="button" class="primary" id="dLaunch"><span class="ico" data-icon="play"></span>Launch</button>
+      <button type="button" class="ghost" id="dPin">Create desktop icon</button>
+      <button type="button" class="ghost" id="dFav">${tool.favorite ? "Remove favorite" : "Add favorite"}</button>
+    </div>
+    <p class="hint" style="margin-top:16px">Tags: ${escapeHtml((tool.tags || []).join(", ") || "none")}</p>
+  `;
+  mountIcons(body);
+  document.getElementById("dLaunch").onclick = () => tryLaunch(tool);
+  document.getElementById("dPin").onclick = () => pin(tool);
+  document.getElementById("dFav").onclick = () => favorite(tool);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function showMenu(x, y, tool) {
+  const menu = document.getElementById("menu");
+  menu.classList.remove("hidden");
+  menu.innerHTML = "";
+  const items = [
+    ["Launch", () => tryLaunch(tool)],
+    ["Open folder", () => post("open-folder", tool)],
+    ["Open README", () => post("open-readme", tool)],
+    ["Open GitHub", () => post("open-github", tool)],
+    ["Create desktop icon", () => pin(tool)],
+    [tool.favorite ? "Remove favorite" : "Toggle favorite", () => favorite(tool)],
+    ["Forget", () => forget(tool)],
+  ];
+  items.forEach(([label, fn]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.addEventListener("click", () => { hideMenu(); fn(); });
+    menu.appendChild(b);
+  });
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  menu.style.left = `${Math.min(x, window.innerWidth - w - 8)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - h - 8)}px`;
+}
+
+function hideMenu() {
+  document.getElementById("menu").classList.add("hidden");
+}
+
+async function post(name, tool, extra = {}) {
+  return api(`/api/${name}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: tool.id, ...extra }),
+  });
+}
+
+async function tryLaunch(tool) {
+  try {
+    await post("launch", tool, { confirm: false });
+  } catch (err) {
+    if (err.status === 403) {
+      state.pendingLaunch = tool;
+      document.getElementById("modalCmd").textContent = tool.launch_command || "(open README / GitHub)";
+      document.getElementById("modal").classList.remove("hidden");
+      return;
+    }
+    alert(err.message);
+  }
+}
+
+async function confirmLaunch() {
+  const tool = state.pendingLaunch;
+  document.getElementById("modal").classList.add("hidden");
+  if (!tool) return;
+  try {
+    await post("launch", tool, { confirm: true });
+    await loadTools();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function pin(tool) {
+  try {
+    const r = await post("pin", tool);
+    alert(`Desktop entry written to ${r.path}`);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+async function favorite(tool) {
+  await post("favorite", tool);
+  await loadTools();
+}
+
+async function forget(tool) {
+  if (!confirm(`Forget ${tool.name}? It will be hidden from future scans.`)) return;
+  await post("forget", tool);
+  state.selected = null;
+  await loadTools();
+}
+
+async function loadTools() {
+  const q = encodeURIComponent(state.query);
+  const filter = encodeURIComponent(state.filter);
+  state.tools = await api(`/api/tools?q=${q}&filter=${filter}`);
+  if (state.selected) {
+    state.selected = state.tools.find((t) => t.id === state.selected.id) || null;
+  }
+  renderGrid();
+  renderDetail();
+}
+
+async function loadStatus() {
+  const s = await api("/api/status");
+  const dot = document.querySelector(".status .dot");
+  document.getElementById("statusText").textContent = s.message || s.status;
+  dot.className = "dot " + (s.status || "idle");
+}
+
+async function rescan() {
+  await api("/api/scan", { method: "POST" });
+  pollUntilIdle();
+}
+
+async function pollUntilIdle() {
+  for (let i = 0; i < 80; i += 1) {
+    await loadStatus();
+    const s = document.querySelector(".status .dot").className;
+    if (!s.includes("scanning")) {
+      await loadTools();
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+}
+
+async function loadConfig() {
+  try {
+    state.config = await api("/api/config");
+    applyTheme(state.config.theme || "system");
+    document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
+    document.getElementById("optGithub").checked = !!state.config.github_metadata;
+  } catch {
+    applyTheme("system");
+  }
+}
+
+async function saveConfig() {
+  state.config.include_unknown_executables = document.getElementById("optUnknown").checked;
+  state.config.github_metadata = document.getElementById("optGithub").checked;
+  await api("/api/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(state.config),
+  });
+  document.getElementById("settings").classList.add("hidden");
+  await rescan();
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  const next = cur === "dark" ? "light" : "dark";
+  state.config.theme = next;
+  applyTheme(next);
+  api("/api/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(state.config),
+  }).catch(() => {});
+}
+
+function bind() {
+  mountIcons();
+  document.getElementById("nav").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-filter]");
+    if (!btn) return;
+    state.filter = btn.getAttribute("data-filter");
+    document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b === btn));
+    loadTools();
+  });
+  const search = document.getElementById("search");
+  search.addEventListener("input", () => {
+    state.query = search.value;
+    loadTools();
+  });
+  document.getElementById("rescan").onclick = rescan;
+  document.getElementById("emptyRescan").onclick = rescan;
+  document.getElementById("themeBtn").onclick = toggleTheme;
+  document.getElementById("settingsBtn").onclick = () => document.getElementById("settings").classList.remove("hidden");
+  document.getElementById("settingsClose").onclick = () => document.getElementById("settings").classList.add("hidden");
+  document.getElementById("settingsSave").onclick = saveConfig;
+  document.getElementById("closeDetail").onclick = () => { state.selected = null; renderDetail(); renderGrid(); };
+  document.getElementById("modalCancel").onclick = () => document.getElementById("modal").classList.add("hidden");
+  document.getElementById("modalOk").onclick = confirmLaunch;
+  document.addEventListener("click", (ev) => {
+    if (!ev.target.closest("#menu")) hideMenu();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "/" && document.activeElement !== search) {
+      ev.preventDefault();
+      search.focus();
+    }
+    if (ev.key === "Escape") {
+      hideMenu();
+      document.getElementById("modal").classList.add("hidden");
+      document.getElementById("settings").classList.add("hidden");
+      state.selected = null;
+      search.blur();
+      renderDetail();
+      renderGrid();
+    }
+    if (ev.key === "Enter" && state.selected && document.activeElement !== search) {
+      tryLaunch(state.selected);
+    }
+  });
+}
+
+bind();
+loadConfig().then(() => {
+  loadStatus();
+  loadTools();
+  pollUntilIdle();
+});
+setInterval(loadStatus, 4000);

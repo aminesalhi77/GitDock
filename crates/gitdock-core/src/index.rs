@@ -1,0 +1,203 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Result;
+use crate::paths::{gitdock_data_dir, index_path};
+use crate::time::now_iso8601;
+use crate::tool::Tool;
+
+/// JSON document store with SQLite-like upsert/prune/override semantics.
+/// See DECISIONS.md: crates.io is unreachable, so rusqlite is not vendored.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ToolIndex {
+    pub version: u32,
+    pub last_scan: Option<String>,
+    pub tools: Vec<Tool>,
+    #[serde(default)]
+    pub overrides: HashMap<String, UserOverride>,
+    #[serde(default)]
+    pub forgotten: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UserOverride {
+    pub favorite: Option<bool>,
+    pub trusted: Option<bool>,
+    pub tags: Option<Vec<String>>,
+}
+
+impl ToolIndex {
+    pub fn load() -> Result<Self> {
+        Self::load_from(&index_path())
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self {
+                version: 1,
+                ..Self::default()
+            });
+        }
+        let text = fs::read_to_string(path)?;
+        let idx: Self = serde_json::from_str(&text)?;
+        Ok(idx)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        self.save_to(&index_path())
+    }
+
+    pub fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        let data = serde_json::to_string_pretty(self)?;
+        fs::write(&tmp, data)?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Upsert scanned tools by stable id. Preserves user overrides. Skips forgotten ids.
+    pub fn upsert_scanned(&mut self, scanned: Vec<Tool>) {
+        let forgotten: std::collections::HashSet<&str> =
+            self.forgotten.iter().map(String::as_str).collect();
+        let mut tools = Vec::new();
+        for mut tool in scanned {
+            if forgotten.contains(tool.id.as_str()) {
+                continue;
+            }
+            if let Some(over) = self.overrides.get(&tool.id) {
+                apply_override(&mut tool, over);
+            }
+            tools.push(tool);
+        }
+        self.tools = tools;
+        self.last_scan = Some(now_iso8601());
+    }
+
+    pub fn prune_missing(&mut self) {
+        self.tools.retain(|t| PathBuf::from(&t.path).exists());
+    }
+
+    pub fn set_favorite(&mut self, id: &str, favorite: bool) -> bool {
+        let over = self.overrides.entry(id.to_string()).or_default();
+        over.favorite = Some(favorite);
+        if let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) {
+            tool.favorite = favorite;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_trusted(&mut self, id: &str, trusted: bool) -> bool {
+        let over = self.overrides.entry(id.to_string()).or_default();
+        over.trusted = Some(trusted);
+        if let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) {
+            tool.trusted = trusted;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_tags(&mut self, id: &str, tags: Vec<String>) -> bool {
+        let over = self.overrides.entry(id.to_string()).or_default();
+        over.tags = Some(tags.clone());
+        if let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) {
+            tool.tags = tags;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn forget(&mut self, id: &str) -> bool {
+        let before = self.tools.len();
+        self.tools.retain(|t| t.id != id);
+        if !self.forgotten.iter().any(|f| f == id) {
+            self.forgotten.push(id.to_string());
+        }
+        self.overrides.remove(id);
+        before != self.tools.len()
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Tool> {
+        self.tools.iter().find(|t| t.id == id)
+    }
+
+    pub fn data_dir() -> PathBuf {
+        gitdock_data_dir()
+    }
+}
+
+fn apply_override(tool: &mut Tool, over: &UserOverride) {
+    if let Some(f) = over.favorite {
+        tool.favorite = f;
+    }
+    if let Some(t) = over.trusted {
+        tool.trusted = t;
+    }
+    if let Some(tags) = &over.tags {
+        tool.tags = tags.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool::{LaunchMode, ToolKind};
+
+    fn sample(id: &str, path: &str) -> Tool {
+        Tool {
+            id: id.into(),
+            name: id.into(),
+            path: path.into(),
+            kind: ToolKind::Repo,
+            github_owner: None,
+            github_repo: None,
+            remote_url: None,
+            description: None,
+            icon_path: None,
+            launch_command: String::new(),
+            launch_mode: LaunchMode::Gui,
+            confidence_score: 0.9,
+            trusted: true,
+            favorite: false,
+            tags: vec![],
+            last_seen: "2020-01-01T00:00:00Z".into(),
+            source_scan_root: "/tmp".into(),
+        }
+    }
+
+    #[test]
+    fn upsert_preserves_favorite() {
+        let mut idx = ToolIndex {
+            version: 1,
+            ..ToolIndex::default()
+        };
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        idx.set_favorite("a", true);
+        let mut again = sample("a", "/tmp");
+        again.last_seen = "2021-01-01T00:00:00Z".into();
+        idx.upsert_scanned(vec![again]);
+        assert!(idx.get("a").unwrap().favorite);
+        assert_eq!(idx.get("a").unwrap().last_seen, "2021-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn forget_skips_rescan() {
+        let mut idx = ToolIndex {
+            version: 1,
+            ..ToolIndex::default()
+        };
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        assert!(idx.forget("a"));
+        idx.upsert_scanned(vec![sample("a", "/tmp")]);
+        assert!(idx.get("a").is_none());
+    }
+}
