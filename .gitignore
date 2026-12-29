@@ -1,0 +1,10 @@
+/target
+/src-tauri/target
+/src-tauri/icons/android
+/src-tauri/icons/ios
+/node_modules
+**/*.rs.bk
+.DS_Store
+*.swp
+.idea/
+.vscode/

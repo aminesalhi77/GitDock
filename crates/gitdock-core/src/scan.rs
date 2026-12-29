@@ -1,0 +1,1116 @@
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use crate::git::{find_github_in_text, parse_github_remote, read_origin_from_git_dir};
+use crate::hash::stable_id;
+use crate::paths::default_scan_roots;
+use crate::time::now_iso8601;
+use crate::tool::{
+    LaunchMode, Tool, ToolKind, CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_HIGH_DESKTOP,
+    CONFIDENCE_HIGH_GIT, CONFIDENCE_HIGH_RELEASE, CONFIDENCE_LOW, CONFIDENCE_MED_BUILD,
+    CONFIDENCE_MED_MANIFEST, CONFIDENCE_MED_SCRIPT,
+};
+
+pub const MAX_METADATA_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_DEPTH: u32 = 8;
+const MAX_ENTRIES: u64 = 100_000;
+const SYMLINK_DEPTH_LIMIT: u32 = 1;
+
+const EXCLUDE_DIR_NAMES: &[&str] = &[
+    "node_modules",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".cache",
+    ".git",
+    "vendor",
+];
+
+#[derive(Debug, Clone)]
+pub struct ScanOptions {
+    pub roots: Vec<PathBuf>,
+    pub include_unknown_executables: bool,
+    pub max_file_bytes: u64,
+    pub max_symlink_depth: u32,
+    pub max_depth: u32,
+    pub max_entries: u64,
+    /// Hidden directories we still enter (e.g. ~/.local/bin).
+    pub allowed_hidden: Vec<PathBuf>,
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            roots: default_scan_roots(),
+            include_unknown_executables: false,
+            max_file_bytes: MAX_METADATA_BYTES,
+            max_symlink_depth: SYMLINK_DEPTH_LIMIT,
+            max_depth: MAX_DEPTH,
+            max_entries: MAX_ENTRIES,
+            allowed_hidden: Vec::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct DirInfo {
+    git_origin: Option<String>,
+    github_from_text: Vec<(String, String)>,
+    description: Option<String>,
+    icon_path: Option<PathBuf>,
+    has_makefile: bool,
+    has_manifest: bool,
+    peek_binaries: Vec<PathBuf>,
+    scripts: Vec<PathBuf>,
+    binaries: Vec<PathBuf>,
+    appimages: Vec<PathBuf>,
+    desktops: Vec<PathBuf>,
+    app_bundles: Vec<PathBuf>,
+    has_readme: bool,
+}
+
+pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut dirs: HashMap<PathBuf, DirInfo> = HashMap::new();
+    let mut entries: u64 = 0;
+    let last_seen = now_iso8601();
+
+    let mut allowed = crate::platform::hidden_scan_roots();
+    allowed.extend(opts.allowed_hidden.iter().cloned());
+    for root in &opts.roots {
+        allowed.push(root.join(".local").join("bin"));
+        allowed.push(root.join(".local").join("share").join("applications"));
+        allowed.extend(root.ancestors().filter_map(|anc| {
+            let name = anc.file_name()?.to_str()?;
+            if name.starts_with('.') {
+                Some(anc.to_path_buf())
+            } else {
+                None
+            }
+        }));
+    }
+
+    for root in &opts.roots {
+        if !root.exists() {
+            continue;
+        }
+        let mut ctx = WalkCtx {
+            root,
+            opts,
+            visited: &mut visited,
+            dirs: &mut dirs,
+            entries: &mut entries,
+            allowed: &allowed,
+        };
+        walk(&mut ctx, root, 0, 0);
+    }
+
+    let mut tools = Vec::new();
+    let mut claimed_files: HashSet<PathBuf> = HashSet::new();
+
+    // AppImages first (high confidence, always).
+    let mut appimage_list: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (dir, info) in &dirs {
+        for p in &info.appimages {
+            appimage_list.push((dir.clone(), p.clone()));
+        }
+    }
+    for (dir, path) in appimage_list {
+        let root = owning_root(&path, &opts.roots);
+        let name = file_stem_name(&path);
+        let (owner, repo, remote) = github_from_dir(dirs.get(&dir));
+        let mut tags = vec!["appimage".into()];
+        if owner.is_some() {
+            tags.push("github".into());
+        }
+        let tool = Tool {
+            id: stable_id(ToolKind::Appimage.as_str(), &path.to_string_lossy()),
+            name,
+            path: path.to_string_lossy().into_owned(),
+            kind: ToolKind::Appimage,
+            github_owner: owner,
+            github_repo: repo,
+            remote_url: remote,
+            description: dirs.get(&dir).and_then(|d| d.description.clone()),
+            icon_path: dirs
+                .get(&dir)
+                .and_then(|d| d.icon_path.as_ref().map(|p| p.to_string_lossy().into_owned())),
+            launch_command: quote_if_needed(&path.to_string_lossy()),
+            launch_mode: LaunchMode::Gui,
+            confidence_score: CONFIDENCE_HIGH_APPIMAGE,
+            trusted: true,
+            favorite: false,
+            tags,
+            last_seen: last_seen.clone(),
+            source_scan_root: root,
+        };
+        claimed_files.insert(path);
+        tools.push(tool);
+    }
+
+    // macOS .app bundles
+    let mut bundle_list: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (dir, info) in &dirs {
+        for p in &info.app_bundles {
+            bundle_list.push((dir.clone(), p.clone()));
+        }
+    }
+    for (dir, path) in bundle_list {
+        let root = owning_root(&path, &opts.roots);
+        let name = file_stem_name(&path);
+        let (owner, repo, remote) = github_from_dir(dirs.get(&dir));
+        let mut tags = vec!["app".into()];
+        if owner.is_some() {
+            tags.push("github".into());
+        }
+        tools.push(Tool {
+            id: stable_id(ToolKind::Binary.as_str(), &path.to_string_lossy()),
+            name,
+            path: path.to_string_lossy().into_owned(),
+            kind: ToolKind::Binary,
+            github_owner: owner,
+            github_repo: repo,
+            remote_url: remote,
+            description: dirs.get(&dir).and_then(|d| d.description.clone()),
+            icon_path: dirs
+                .get(&dir)
+                .and_then(|d| d.icon_path.as_ref().map(|p| p.to_string_lossy().into_owned())),
+            launch_command: quote_if_needed(&path.to_string_lossy()),
+            launch_mode: LaunchMode::Gui,
+            confidence_score: CONFIDENCE_HIGH_DESKTOP,
+            trusted: true,
+            favorite: false,
+            tags,
+            last_seen: last_seen.clone(),
+            source_scan_root: root,
+        });
+        claimed_files.insert(path);
+    }
+
+    // .desktop entries with Exec pointing at an existing file.
+    let mut desktop_list: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (dir, info) in &dirs {
+        for p in &info.desktops {
+            desktop_list.push((dir.clone(), p.clone()));
+        }
+    }
+    for (_dir, path) in desktop_list {
+        if let Some(tool) = tool_from_desktop(&path, &opts.roots, &last_seen) {
+            claimed_files.insert(path);
+            tools.push(tool);
+        }
+    }
+
+    // GitHub git repos.
+    let mut repo_dirs: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|(_, i)| i.git_origin.is_some())
+        .map(|(p, _)| p.clone())
+        .collect();
+    repo_dirs.sort();
+    for dir in repo_dirs {
+        let info = dirs.get(&dir).expect("dir present");
+        let origin = info.git_origin.as_deref().unwrap_or("");
+        let Some((owner, repo)) = parse_github_remote(origin) else {
+            continue;
+        };
+        let launch = pick_launch(info, &claimed_files);
+        let (launch_command, launch_mode) = match &launch {
+            Some((p, mode)) => {
+                claimed_files.insert(p.clone());
+                (quote_if_needed(&p.to_string_lossy()), *mode)
+            }
+            None => (String::new(), LaunchMode::Gui),
+        };
+        let name = if repo.is_empty() {
+            dir.file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| owner.clone())
+        } else {
+            repo.clone()
+        };
+        let mut tags = vec!["repo".into(), "github".into()];
+        tags.extend(language_tags(info));
+        tools.push(Tool {
+            id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
+            name,
+            path: dir.to_string_lossy().into_owned(),
+            kind: ToolKind::Repo,
+            github_owner: Some(owner),
+            github_repo: Some(repo),
+            remote_url: Some(origin.to_string()),
+            description: info.description.clone(),
+            icon_path: info
+                .icon_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            launch_command,
+            launch_mode,
+            confidence_score: CONFIDENCE_HIGH_GIT,
+            trusted: true,
+            favorite: false,
+            tags,
+            last_seen: last_seen.clone(),
+            source_scan_root: owning_root(&dir, &opts.roots),
+        });
+    }
+
+    // Release-style directories: README with GitHub URL + executable, no git origin.
+    let mut release_dirs: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|(_, i)| {
+            i.git_origin.is_none()
+                && i.has_readme
+                && !i.github_from_text.is_empty()
+                && (!i.peek_binaries.is_empty()
+                    || !i.binaries.is_empty()
+                    || !i.scripts.is_empty()
+                    || !i.appimages.is_empty())
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    release_dirs.sort();
+    for dir in release_dirs {
+        if tools.iter().any(|t| t.path == dir.to_string_lossy()) {
+            continue;
+        }
+        let info = dirs.get(&dir).expect("dir present");
+        let (owner, repo) = info
+            .github_from_text
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        let launch = pick_launch(info, &claimed_files);
+        let (launch_command, launch_mode) = match &launch {
+            Some((p, mode)) => {
+                claimed_files.insert(p.clone());
+                (quote_if_needed(&p.to_string_lossy()), *mode)
+            }
+            None => (String::new(), LaunchMode::Gui),
+        };
+        let name = if repo.is_empty() {
+            dir.file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "tool".into())
+        } else {
+            repo.clone()
+        };
+        tools.push(Tool {
+            id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
+            name,
+            path: dir.to_string_lossy().into_owned(),
+            kind: ToolKind::Repo,
+            github_owner: if owner.is_empty() { None } else { Some(owner) },
+            github_repo: if repo.is_empty() { None } else { Some(repo) },
+            remote_url: info
+                .github_from_text
+                .first()
+                .map(|(o, r)| format!("https://github.com/{o}/{r}")),
+            description: info.description.clone(),
+            icon_path: info
+                .icon_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            launch_command,
+            launch_mode,
+            confidence_score: CONFIDENCE_HIGH_RELEASE,
+            trusted: true,
+            favorite: false,
+            tags: vec!["repo".into(), "github".into(), "release".into()],
+            last_seen: last_seen.clone(),
+            source_scan_root: owning_root(&dir, &opts.roots),
+        });
+    }
+
+    // Medium: manifests with GitHub URL, not already a repo tool.
+    let mut medium_dirs: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|(_, i)| i.git_origin.is_none() && !i.github_from_text.is_empty() && i.has_manifest)
+        .map(|(p, _)| p.clone())
+        .collect();
+    medium_dirs.sort();
+    for dir in medium_dirs {
+        if tools.iter().any(|t| t.path == dir.to_string_lossy()) {
+            continue;
+        }
+        let info = dirs.get(&dir).expect("dir present");
+        let (owner, repo) = info.github_from_text.first().cloned().unwrap_or_default();
+        let launch = pick_launch(info, &claimed_files);
+        let (launch_command, launch_mode) = match &launch {
+            Some((p, mode)) => {
+                claimed_files.insert(p.clone());
+                (quote_if_needed(&p.to_string_lossy()), *mode)
+            }
+            None => (String::new(), LaunchMode::Gui),
+        };
+        let name = dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| repo.clone());
+        let score = if info.has_makefile && !info.peek_binaries.is_empty() {
+            CONFIDENCE_MED_BUILD.max(CONFIDENCE_MED_MANIFEST)
+        } else {
+            CONFIDENCE_MED_MANIFEST
+        };
+        tools.push(Tool {
+            id: stable_id(ToolKind::Repo.as_str(), &dir.to_string_lossy()),
+            name,
+            path: dir.to_string_lossy().into_owned(),
+            kind: ToolKind::Repo,
+            github_owner: Some(owner.clone()),
+            github_repo: Some(repo.clone()),
+            remote_url: Some(format!("https://github.com/{owner}/{repo}")),
+            description: info.description.clone(),
+            icon_path: info
+                .icon_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            launch_command,
+            launch_mode,
+            confidence_score: score,
+            trusted: false,
+            favorite: false,
+            tags: vec!["repo".into(), "github".into()],
+            last_seen: last_seen.clone(),
+            source_scan_root: owning_root(&dir, &opts.roots),
+        });
+    }
+
+    // Scripts with shebang whose directory has GitHub evidence.
+    let mut script_list: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (dir, info) in &dirs {
+        if info.github_from_text.is_empty() && info.git_origin.is_none() {
+            continue;
+        }
+        for p in &info.scripts {
+            script_list.push((dir.clone(), p.clone()));
+        }
+    }
+    for (dir, path) in script_list {
+        if claimed_files.contains(&path) {
+            continue;
+        }
+        if tools.iter().any(|t| Path::new(&t.path) == dir.as_path()) {
+            continue;
+        }
+        let info = dirs.get(&dir);
+        let (owner, repo, remote) = github_from_dir(info);
+        let name = file_stem_name(&path);
+        tools.push(Tool {
+            id: stable_id(ToolKind::Script.as_str(), &path.to_string_lossy()),
+            name,
+            path: path.to_string_lossy().into_owned(),
+            kind: ToolKind::Script,
+            github_owner: owner,
+            github_repo: repo,
+            remote_url: remote,
+            description: info.and_then(|d| d.description.clone()),
+            icon_path: None,
+            launch_command: quote_if_needed(&path.to_string_lossy()),
+            launch_mode: LaunchMode::Terminal,
+            confidence_score: CONFIDENCE_MED_SCRIPT,
+            trusted: false,
+            favorite: false,
+            tags: vec!["script".into(), "cli".into()],
+            last_seen: last_seen.clone(),
+            source_scan_root: owning_root(&path, &opts.roots),
+        });
+        claimed_files.insert(path);
+    }
+
+    // Low-confidence bare executables (Downloads / opt-in).
+    if opts.include_unknown_executables {
+        let mut bare: Vec<PathBuf> = Vec::new();
+        for (dir, info) in &dirs {
+            let in_downloads = dir.components().any(|c| c.as_os_str() == "Downloads");
+            if !in_downloads {
+                continue;
+            }
+            if !info.github_from_text.is_empty() || info.git_origin.is_some() || info.has_manifest {
+                continue;
+            }
+            for p in info.binaries.iter().chain(info.scripts.iter()) {
+                if !claimed_files.contains(p) {
+                    bare.push(p.clone());
+                }
+            }
+        }
+        for path in bare {
+            let name = file_stem_name(&path);
+            let kind = if looks_like_script(&path) {
+                ToolKind::Script
+            } else {
+                ToolKind::Binary
+            };
+            let mode = if kind == ToolKind::Script {
+                LaunchMode::Terminal
+            } else {
+                LaunchMode::Gui
+            };
+            tools.push(Tool {
+                id: stable_id(kind.as_str(), &path.to_string_lossy()),
+                name,
+                path: path.to_string_lossy().into_owned(),
+                kind,
+                github_owner: None,
+                github_repo: None,
+                remote_url: None,
+                description: Some("Unknown executable — not linked to GitHub.".into()),
+                icon_path: None,
+                launch_command: quote_if_needed(&path.to_string_lossy()),
+                launch_mode: mode,
+                confidence_score: CONFIDENCE_LOW,
+                trusted: false,
+                favorite: false,
+                tags: vec!["untrusted".into(), "unknown".into()],
+                last_seen: last_seen.clone(),
+                source_scan_root: owning_root(&path, &opts.roots),
+            });
+        }
+    }
+
+    tools.sort_by(|a, b| {
+        b.confidence_score
+            .partial_cmp(&a.confidence_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+    tools
+}
+
+struct WalkCtx<'a> {
+    root: &'a Path,
+    opts: &'a ScanOptions,
+    visited: &'a mut HashSet<PathBuf>,
+    dirs: &'a mut HashMap<PathBuf, DirInfo>,
+    entries: &'a mut u64,
+    allowed: &'a [PathBuf],
+}
+
+fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
+    if *ctx.entries >= ctx.opts.max_entries || depth > ctx.opts.max_depth {
+        return;
+    }
+    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if !ctx.visited.insert(real) {
+        return;
+    }
+    *ctx.entries += 1;
+
+    let md = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    let is_symlink = md.file_type().is_symlink();
+    let extra_link = u32::from(is_symlink);
+    let next_link = symlink_depth.saturating_add(extra_link);
+    if is_symlink && symlink_depth >= ctx.opts.max_symlink_depth {
+        return;
+    }
+
+    if md.file_type().is_dir() || (is_symlink && path.is_dir()) {
+        if path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("app"))
+        {
+            if let Some(parent) = path.parent() {
+                ctx.dirs
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .app_bundles
+                    .push(path.to_path_buf());
+            }
+            return;
+        }
+        if is_excluded_dir(path) {
+            // Still note .git on the parent without traversing.
+            if path.file_name().and_then(|s| s.to_str()) == Some(".git") {
+                if let Some(parent) = path.parent() {
+                    let info = ctx.dirs.entry(parent.to_path_buf()).or_default();
+                    if info.git_origin.is_none() {
+                        info.git_origin = read_origin_from_git_dir(parent);
+                    }
+                }
+            }
+            return;
+        }
+        if should_skip_dir(path, ctx.root, ctx.allowed) {
+            return;
+        }
+        inspect_dir(path, ctx.opts, ctx.dirs);
+        let rd = match fs::read_dir(path) {
+            Ok(rd) => rd,
+            Err(_) => return,
+        };
+        for ent in rd.flatten() {
+            let child = ent.path();
+            walk(ctx, &child, depth + 1, next_link);
+        }
+        return;
+    }
+
+    if md.file_type().is_file() || (is_symlink && path.is_file()) {
+        if is_symlink && symlink_depth >= ctx.opts.max_symlink_depth {
+            return;
+        }
+        if path.file_name().and_then(|s| s.to_str()) == Some(".DS_Store") {
+            return;
+        }
+        record_file(path, ctx.opts, ctx.dirs);
+    }
+}
+
+fn should_skip_dir(path: &Path, root: &Path, allowed: &[PathBuf]) -> bool {
+    if path == root {
+        return false;
+    }
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let hidden = name.starts_with('.');
+    let bulky = matches!(name, "AppData" | "Library" | "Application Data");
+    if !hidden && !bulky {
+        return false;
+    }
+    !allowed
+        .iter()
+        .any(|a| a.starts_with(path) || path.starts_with(a))
+}
+
+fn is_excluded_dir(path: &Path) -> bool {
+    let comps: Vec<&str> = path
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    for window in comps.windows(2) {
+        if window == ["Library", "Caches"] {
+            return true;
+        }
+    }
+    for window in comps.windows(3) {
+        if window == [".local", "share", "Trash"] {
+            return true;
+        }
+        if window == ["AppData", "Local", "Temp"] {
+            return true;
+        }
+    }
+    match path.file_name().and_then(|s| s.to_str()) {
+        Some(name) => EXCLUDE_DIR_NAMES.contains(&name),
+        None => false,
+    }
+}
+
+pub fn is_excluded_path(path: &Path) -> bool {
+    for ancestor in path.ancestors() {
+        if is_excluded_dir(ancestor) {
+            return true;
+        }
+        if ancestor.file_name().and_then(|s| s.to_str()) == Some(".DS_Store") {
+            return true;
+        }
+    }
+    false
+}
+
+fn inspect_dir(path: &Path, opts: &ScanOptions, dirs: &mut HashMap<PathBuf, DirInfo>) {
+    let info = dirs.entry(path.to_path_buf()).or_default();
+    let git = path.join(".git");
+    if git.exists() && info.git_origin.is_none() {
+        info.git_origin = read_origin_from_git_dir(path);
+    }
+    for name in [
+        "README.md",
+        "README",
+        "readme.md",
+        "README.rst",
+        "README.txt",
+    ] {
+        let p = path.join(name);
+        if p.is_file() {
+            info.has_readme = true;
+            if let Some(text) = read_capped(&p, opts.max_file_bytes) {
+                if info.description.is_none() {
+                    info.description = first_paragraph(&text);
+                }
+                for pair in find_github_in_text(&text) {
+                    if !info.github_from_text.contains(&pair) {
+                        info.github_from_text.push(pair);
+                    }
+                }
+            }
+            break;
+        }
+    }
+    for name in ["package.json", "Cargo.toml", "pyproject.toml", "go.mod"] {
+        let p = path.join(name);
+        if p.is_file() {
+            info.has_manifest = true;
+            if let Some(text) = read_capped(&p, opts.max_file_bytes) {
+                for pair in find_github_in_text(&text) {
+                    if !info.github_from_text.contains(&pair) {
+                        info.github_from_text.push(pair);
+                    }
+                }
+                if info.description.is_none() {
+                    if let Some(d) = manifest_description(&text, name) {
+                        info.description = Some(d);
+                    }
+                }
+            }
+        }
+    }
+    if path.join("Makefile").is_file() || path.join("makefile").is_file() {
+        info.has_makefile = true;
+    }
+    if info.peek_binaries.is_empty() {
+        info.peek_binaries = peek_binaries(path);
+    }
+    if info.icon_path.is_none() {
+        info.icon_path = find_icon(path);
+    }
+}
+
+fn record_file(path: &Path, _opts: &ScanOptions, dirs: &mut HashMap<PathBuf, DirInfo>) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let info = dirs.entry(parent.to_path_buf()).or_default();
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.ends_with(".appimage") {
+        info.appimages.push(path.to_path_buf());
+        return;
+    }
+    if name.ends_with(".desktop") {
+        info.desktops.push(path.to_path_buf());
+        return;
+    }
+    if looks_like_script(path) {
+        info.scripts.push(path.to_path_buf());
+        return;
+    }
+    if is_executable(path) && looks_like_native_binary(path) {
+        info.binaries.push(path.to_path_buf());
+    }
+}
+
+fn peek_binaries(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for sub in ["target/release", "dist", "bin"] {
+        let p = dir.join(sub);
+        let Ok(rd) = fs::read_dir(&p) else {
+            continue;
+        };
+        for ent in rd.flatten() {
+            let fp = ent.path();
+            if fp.is_file() && is_executable(&fp) {
+                out.push(fp);
+            }
+        }
+    }
+    out
+}
+
+fn find_icon(dir: &Path) -> Option<PathBuf> {
+    for name in [
+        "icon.png",
+        "icon.svg",
+        "logo.png",
+        "logo.svg",
+        "app.png",
+        ".DirIcon",
+    ] {
+        let p = dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn pick_launch(info: &DirInfo, claimed: &HashSet<PathBuf>) -> Option<(PathBuf, LaunchMode)> {
+    for p in info
+        .appimages
+        .iter()
+        .chain(info.peek_binaries.iter())
+        .chain(info.binaries.iter())
+    {
+        if !claimed.contains(p) {
+            let mode = if looks_like_script(p) {
+                LaunchMode::Terminal
+            } else {
+                LaunchMode::Gui
+            };
+            return Some((p.clone(), mode));
+        }
+    }
+    for p in &info.scripts {
+        if !claimed.contains(p) {
+            return Some((p.clone(), LaunchMode::Terminal));
+        }
+    }
+    None
+}
+
+fn github_from_dir(info: Option<&DirInfo>) -> (Option<String>, Option<String>, Option<String>) {
+    let Some(info) = info else {
+        return (None, None, None);
+    };
+    if let Some(origin) = &info.git_origin {
+        if let Some((o, r)) = parse_github_remote(origin) {
+            return (Some(o), Some(r), Some(origin.clone()));
+        }
+    }
+    if let Some((o, r)) = info.github_from_text.first() {
+        return (
+            Some(o.clone()),
+            Some(r.clone()),
+            Some(format!("https://github.com/{o}/{r}")),
+        );
+    }
+    (None, None, None)
+}
+
+fn language_tags(info: &DirInfo) -> Vec<String> {
+    let mut t = Vec::new();
+    if info.has_makefile {
+        t.push("make".into());
+    }
+    t
+}
+
+fn tool_from_desktop(path: &Path, roots: &[PathBuf], last_seen: &str) -> Option<Tool> {
+    let text = read_capped(path, MAX_METADATA_BYTES)?;
+    let entry = parse_desktop_entry(&text)?;
+    let exec_raw = entry.exec.as_deref()?;
+    let argv = split_exec(exec_raw);
+    let bin = argv.first()?;
+    let bin_path = PathBuf::from(bin);
+    let resolved = if bin_path.is_absolute() {
+        bin_path
+    } else {
+        which(bin).unwrap_or(bin_path)
+    };
+    if !resolved.exists() && !Path::new(bin).exists() {
+        // Still accept if the first token looks like a command in PATH we couldn't resolve
+        // in this environment; require existence for high-confidence.
+        return None;
+    }
+    let name = entry
+        .name
+        .clone()
+        .unwrap_or_else(|| file_stem_name(path));
+    let terminal = entry.terminal;
+    let comment = entry.comment;
+    let icon = entry.icon.filter(|i| Path::new(i).exists());
+    Some(Tool {
+        id: stable_id(ToolKind::DesktopEntry.as_str(), &path.to_string_lossy()),
+        name,
+        path: path.to_string_lossy().into_owned(),
+        kind: ToolKind::DesktopEntry,
+        github_owner: None,
+        github_repo: None,
+        remote_url: None,
+        description: comment,
+        icon_path: icon,
+        launch_command: exec_raw.to_string(),
+        launch_mode: if terminal {
+            LaunchMode::Terminal
+        } else {
+            LaunchMode::Gui
+        },
+        confidence_score: CONFIDENCE_HIGH_DESKTOP,
+        trusted: true,
+        favorite: false,
+        tags: vec!["desktop-entry".into()],
+        last_seen: last_seen.to_string(),
+        source_scan_root: owning_root(path, roots),
+    })
+}
+
+#[derive(Default)]
+struct DesktopFields {
+    name: Option<String>,
+    comment: Option<String>,
+    exec: Option<String>,
+    icon: Option<String>,
+    terminal: bool,
+}
+
+fn parse_desktop_entry(text: &str) -> Option<DesktopFields> {
+    let mut in_entry = false;
+    let mut f = DesktopFields::default();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_entry = line.eq_ignore_ascii_case("[Desktop Entry]");
+            continue;
+        }
+        if !in_entry {
+            continue;
+        }
+        if let Some(eq) = line.find('=') {
+            let key = line[..eq].trim();
+            let val = line[eq + 1..].trim();
+            match key {
+                "Name" => f.name = Some(val.to_string()),
+                "Comment" => f.comment = Some(val.to_string()),
+                "Exec" => f.exec = Some(val.to_string()),
+                "Icon" => f.icon = Some(val.to_string()),
+                "Terminal" => f.terminal = val.eq_ignore_ascii_case("true"),
+                _ => {}
+            }
+        }
+    }
+    f.exec.as_ref()?;
+    Some(f)
+}
+
+pub fn split_exec(exec: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut chars = exec.chars().peekable();
+    let mut in_quote = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if in_quote => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            }
+            '"' => in_quote = !in_quote,
+            c if c.is_whitespace() && !in_quote => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            '%' if !in_quote => {
+                match chars.peek().copied() {
+                    Some('%') => {
+                        chars.next();
+                        cur.push('%');
+                    }
+                    Some(code) if "fFuUdDnNickvm".contains(code) => {
+                        chars.next();
+                        if !cur.is_empty() {
+                            args.push(std::mem::take(&mut cur));
+                        }
+                    }
+                    _ => cur.push('%'),
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    args
+}
+
+fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn owning_root(path: &Path, roots: &[PathBuf]) -> String {
+    roots
+        .iter()
+        .filter(|r| path.starts_with(r))
+        .max_by_key(|r| r.as_os_str().len())
+        .map(|r| r.to_string_lossy().into_owned())
+        .unwrap_or_else(|| {
+            path.parent()
+                .unwrap_or(path)
+                .to_string_lossy()
+                .into_owned()
+        })
+}
+
+fn file_stem_name(path: &Path) -> String {
+    path.file_stem()
+        .or_else(|| path.file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tool".into())
+}
+
+fn quote_if_needed(s: &str) -> String {
+    if s.chars()
+        .any(|c| c.is_whitespace() || "\"'\\".contains(c))
+    {
+        let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        s.to_string()
+    }
+}
+
+fn read_capped(path: &Path, cap: u64) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() > cap {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn first_paragraph(text: &str) -> Option<String> {
+    let mut buf = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('#') {
+            continue;
+        }
+        if t.is_empty() {
+            if !buf.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if !buf.is_empty() {
+            buf.push(' ');
+        }
+        buf.push_str(t);
+        if buf.len() > 280 {
+            buf.truncate(277);
+            buf.push_str("...");
+            break;
+        }
+    }
+    if buf.is_empty() {
+        None
+    } else {
+        Some(buf)
+    }
+}
+
+fn manifest_description(text: &str, name: &str) -> Option<String> {
+    if name == "package.json" {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+            return v.get("description").and_then(|d| d.as_str()).map(str::to_string);
+        }
+    }
+    for line in text.lines() {
+        let l = line.trim();
+        if let Some(rest) = l.strip_prefix("description") {
+            let rest = rest.trim().trim_start_matches('=').trim().trim_matches('"');
+            if !rest.is_empty() {
+                return Some(rest.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+fn looks_like_script(path: &Path) -> bool {
+    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+        if matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "bat" | "cmd" | "ps1" | "sh"
+        ) {
+            return true;
+        }
+    }
+    let mut buf = [0u8; 2];
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    matches!(f.read(&mut buf), Ok(2) if buf == *b"#!")
+}
+
+fn looks_like_native_binary(path: &Path) -> bool {
+    let mut buf = [0u8; 4];
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    if f.read(&mut buf).ok() != Some(4) {
+        return false;
+    }
+    matches!(
+        &buf,
+        b"\x7fELF"
+            | [0xfe, 0xed, 0xfa, 0xce]
+            | [0xce, 0xfa, 0xed, 0xfe]
+            | [0xcf, 0xfa, 0xed, 0xfe]
+            | [0xfe, 0xed, 0xfa, 0xcf]
+            | [b'M', b'Z', _, _]
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exclude_node_modules_and_git_objects() {
+        assert!(is_excluded_path(Path::new(
+            "/home/me/proj/node_modules/leftpad/index.js"
+        )));
+        assert!(is_excluded_path(Path::new(
+            "/home/me/proj/.git/objects/pack/foo"
+        )));
+        assert!(is_excluded_path(Path::new(
+            "/home/me/.local/share/Trash/files/x"
+        )));
+        assert!(is_excluded_path(Path::new("/home/me/proj/vendor/serde/src/lib.rs")));
+        assert!(is_excluded_path(Path::new(
+            "/Users/me/Library/Caches/com.foo/tmp"
+        )));
+        assert!(is_excluded_path(Path::new(
+            "C:/Users/me/AppData/Local/Temp/x"
+        )));
+        assert!(!is_excluded_path(Path::new("/home/me/proj/src/main.rs")));
+    }
+
+    #[test]
+    fn skip_hidden_except_allowed_local_bin() {
+        let home = Path::new("/home/me");
+        let allowed = [home.join(".local").join("bin")];
+        assert!(should_skip_dir(&home.join(".cache"), home, &allowed));
+        assert!(!should_skip_dir(&home.join(".local"), home, &allowed));
+        assert!(!should_skip_dir(
+            &home.join(".local").join("bin"),
+            home,
+            &allowed
+        ));
+        assert!(should_skip_dir(&home.join(".npm"), home, &allowed));
+    }
+
+    #[test]
+    fn split_exec_strips_field_codes() {
+        let a = split_exec(r#"/usr/bin/foo %F"#);
+        assert_eq!(a, vec!["/usr/bin/foo".to_string()]);
+        let b = split_exec(r#""/opt/My App/bin" --flag"#);
+        assert_eq!(b, vec!["/opt/My App/bin".to_string(), "--flag".to_string()]);
+        let c = split_exec(r#"/bin/echo 100%%"#);
+        assert_eq!(c, vec!["/bin/echo".to_string(), "100%".to_string()]);
+    }
+}

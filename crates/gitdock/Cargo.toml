@@ -1,0 +1,23 @@
+[package]
+name = "gitdock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "GitDock desktop launcher — your local GitHub tools, docked and launchable."
+
+[[bin]]
+name = "gitdock"
+path = "src/main.rs"
+
+[features]
+default = []
+watch = ["gitdock-core/watch"]
+github-meta = ["gitdock-core/github-meta"]
+
+[dependencies]
+gitdock-core = { path = "../gitdock-core" }
+serde.workspace = true
+serde_json.workspace = true

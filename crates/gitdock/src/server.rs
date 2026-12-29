@@ -1,0 +1,310 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use gitdock_core::config::AppConfig;
+use gitdock_core::service::AppState;
+use gitdock_core::Error;
+use serde::Deserialize;
+use serde_json::json;
+
+const INDEX_HTML: &str = include_str!("../../../src/index.html");
+const APP_CSS: &str = include_str!("../../../src/app.css");
+const APP_JS: &str = include_str!("../../../src/app.js");
+
+pub fn run(cfg: AppConfig) -> Result<(), String> {
+    let bind = cfg.bind.clone();
+    let watch = cfg.watch;
+    let state = Arc::new(AppState::load());
+    {
+        let mut c = state.config.lock().unwrap();
+        *c = cfg;
+    }
+
+    let listener = TcpListener::bind(&bind).map_err(|e| format!("bind {bind}: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    println!("GitDock listening on http://{addr}");
+    let _ = gitdock_core::launch::open_url(&format!("http://127.0.0.1:{}", addr.port()));
+
+    if watch {
+        #[cfg(feature = "watch")]
+        {
+            use std::sync::atomic::AtomicBool;
+            let running = Arc::new(AtomicBool::new(true));
+            let st = Arc::clone(&state);
+            let roots = st.config.lock().unwrap().scan_roots_or_default();
+            gitdock_core::watch::start_poll_watcher(
+                roots,
+                Duration::from_millis(800),
+                running,
+                move || {
+                    st.start_scan();
+                },
+            );
+        }
+        #[cfg(not(feature = "watch"))]
+        {
+            eprintln!("gitdock: --watch ignored (build without `watch` feature)");
+        }
+    }
+
+    {
+        let st = Arc::clone(&state);
+        thread::spawn(move || st.scan_blocking());
+    }
+
+    for incoming in listener.incoming() {
+        match incoming {
+            Ok(stream) => {
+                let st = Arc::clone(&state);
+                thread::spawn(move || {
+                    if let Err(e) = handle_client(stream, &st) {
+                        eprintln!("gitdock: {e}");
+                    }
+                });
+            }
+            Err(e) => eprintln!("gitdock: accept {e}"),
+        }
+    }
+    Ok(())
+}
+
+fn handle_client(mut stream: TcpStream, state: &Arc<AppState>) -> Result<(), String> {
+    stream.set_read_timeout(Some(Duration::from_secs(15))).ok();
+    let mut buf = vec![0u8; 16 * 1024];
+    let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Ok(());
+    }
+    buf.truncate(n);
+    let header_end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)
+        .ok_or_else(|| "malformed request".to_string())?;
+    let header = std::str::from_utf8(&buf[..header_end]).map_err(|e| e.to_string())?;
+    let mut lines = header.split("\r\n");
+    let req = lines.next().unwrap_or("");
+    let mut parts = req.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("/");
+    let mut content_length = 0usize;
+    for line in lines {
+        let lower = line.to_ascii_lowercase();
+        if let Some(v) = lower.strip_prefix("content-length:") {
+            content_length = v.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = buf[header_end..].to_vec();
+    while body.len() < content_length {
+        let mut more = vec![0u8; content_length - body.len()];
+        let k = stream.read(&mut more).map_err(|e| e.to_string())?;
+        if k == 0 {
+            break;
+        }
+        more.truncate(k);
+        body.extend_from_slice(&more);
+    }
+    if body.len() > content_length {
+        body.truncate(content_length);
+    }
+    let (status, ctype, payload) = route(method, path, &body, state);
+    write_response(&mut stream, status, ctype, &payload)
+}
+
+fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, &'static str, Vec<u8>) {
+    let (path_only, query) = split_query(path);
+    match (method, path_only) {
+        ("GET", "/") | ("GET", "/index.html") => {
+            (200, "text/html; charset=utf-8", INDEX_HTML.as_bytes().to_vec())
+        }
+        ("GET", "/app.css") => (200, "text/css; charset=utf-8", APP_CSS.as_bytes().to_vec()),
+        ("GET", "/app.js") => (
+            200,
+            "application/javascript; charset=utf-8",
+            APP_JS.as_bytes().to_vec(),
+        ),
+        ("GET", "/health") => json_ok(json!({"ok": true})),
+        ("GET", "/api/tools") => {
+            let q = query_param(query, "q").unwrap_or_default();
+            let filter = query_param(query, "filter").unwrap_or_else(|| "all".into());
+            match serde_json::to_vec(&state.list_tools(&q, &filter)) {
+                Ok(v) => (200, "application/json", v),
+                Err(e) => json_err(500, &e.to_string()),
+            }
+        }
+        ("GET", "/api/status") => match serde_json::to_vec(&state.status()) {
+            Ok(v) => (200, "application/json", v),
+            Err(e) => json_err(500, &e.to_string()),
+        },
+        ("GET", "/api/config") => match serde_json::to_vec(&state.get_config()) {
+            Ok(v) => (200, "application/json", v),
+            Err(e) => json_err(500, &e.to_string()),
+        },
+        ("PUT", "/api/config") | ("POST", "/api/config") => {
+            match serde_json::from_slice::<AppConfig>(body) {
+                Ok(cfg) => match state.put_config(cfg) {
+                    Ok(()) => json_ok(json!({"ok": true})),
+                    Err(e) => json_err(500, e.message()),
+                },
+                Err(e) => json_err(400, &e.to_string()),
+            }
+        }
+        ("POST", "/api/scan") => {
+            state.start_scan();
+            json_ok(json!({"ok": true}))
+        }
+        ("POST", "/api/launch") => map_id(body, |id, extra| {
+            map_err(state.launch_id(id, extra.confirm))
+        }),
+        ("POST", "/api/pin") => map_id(body, |id, _| match state.pin_id(id) {
+            Ok(p) => json_ok(json!({"ok": true, "path": p.to_string_lossy()})),
+            Err(e) => json_err(500, e.message()),
+        }),
+        ("POST", "/api/favorite") => map_id(body, |id, extra| match state.set_favorite(id, extra.favorite)
+        {
+            Ok(fav) => json_ok(json!({"ok": true, "favorite": fav})),
+            Err(e) => json_err(404, e.message()),
+        }),
+        ("POST", "/api/trust") => map_id(body, |id, extra| {
+            match state.set_trusted(id, extra.trusted.unwrap_or(true)) {
+                Ok(t) => json_ok(json!({"ok": true, "trusted": t})),
+                Err(e) => json_err(404, e.message()),
+            }
+        }),
+        ("POST", "/api/forget") => map_id(body, |id, _| map_err(state.forget(id))),
+        ("POST", "/api/open-folder") => map_id(body, |id, _| map_err(state.open_folder_id(id))),
+        ("POST", "/api/open-readme") => map_id(body, |id, _| map_err(state.open_readme_id(id))),
+        ("POST", "/api/open-github") => map_id(body, |id, _| map_err(state.open_github_id(id))),
+        ("GET", "/api/icon") => {
+            let Some(id) = query_param(query, "id") else {
+                return json_err(400, "missing id");
+            };
+            match state.icon_bytes(&id) {
+                Ok((bytes, ctype)) => (200, ctype, bytes),
+                Err(e) => json_err(404, e.message()),
+            }
+        }
+        _ => (404, "text/plain; charset=utf-8", b"not found".to_vec()),
+    }
+}
+
+#[derive(Deserialize)]
+struct IdBody {
+    id: String,
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    favorite: Option<bool>,
+    #[serde(default)]
+    trusted: Option<bool>,
+}
+
+fn map_id(
+    body: &[u8],
+    f: impl FnOnce(&str, IdBody) -> (u16, &'static str, Vec<u8>),
+) -> (u16, &'static str, Vec<u8>) {
+    match serde_json::from_slice::<IdBody>(body) {
+        Ok(parsed) => f(&parsed.id.clone(), parsed),
+        Err(e) => json_err(400, &e.to_string()),
+    }
+}
+
+fn map_err(res: Result<(), Error>) -> (u16, &'static str, Vec<u8>) {
+    match res {
+        Ok(()) => json_ok(json!({"ok": true})),
+        Err(e) => {
+            let msg = e.message().to_string();
+            if msg.starts_with("untrusted:") {
+                json_err(403, &msg)
+            } else if msg == "unknown tool" {
+                json_err(404, &msg)
+            } else {
+                json_err(500, &msg)
+            }
+        }
+    }
+}
+
+fn split_query(path: &str) -> (&str, &str) {
+    match path.find('?') {
+        Some(i) => (&path[..i], &path[i + 1..]),
+        None => (path, ""),
+    }
+}
+
+fn json_ok(v: serde_json::Value) -> (u16, &'static str, Vec<u8>) {
+    (200, "application/json", v.to_string().into_bytes())
+}
+
+fn json_err(code: u16, msg: &str) -> (u16, &'static str, Vec<u8>) {
+    (
+        code,
+        "application/json",
+        json!({"error": msg}).to_string().into_bytes(),
+    )
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let mut kv = pair.splitn(2, '=');
+        if kv.next() == Some(key) {
+            let v = kv.next().unwrap_or("");
+            return Some(url_decode(v));
+        }
+    }
+    None
+}
+
+fn url_decode(s: &str) -> String {
+    let mut out = Vec::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < b.len() => {
+                let hex = &s[i + 1..i + 3];
+                if let Ok(v) = u8::from_str_radix(hex, 16) {
+                    out.push(v);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn write_response(
+    stream: &mut TcpStream,
+    status: u16,
+    ctype: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let header = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).map_err(|e| e.to_string())?;
+    stream.write_all(body).map_err(|e| e.to_string())?;
+    Ok(())
+}

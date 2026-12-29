@@ -1,0 +1,17 @@
+{
+  "name": "gitdock",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Your local GitHub tools, docked and launchable.",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}
