@@ -200,7 +200,9 @@ a { color: var(--text); text-decoration-color: var(--muted); }
 }
 .banner span { flex: 1; min-width: 0; }
 .workspace { flex: 1; display: flex; min-height: 0; }
-.grid-wrap { flex: 1; overflow: auto; padding: 16px; }
+.grid-wrap { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; min-height: 0; }
+.ico, .ico svg, .nav-count { pointer-events: none; }
+.nav button { cursor: pointer; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -307,7 +309,12 @@ a { color: var(--text); text-decoration-color: var(--muted); }
 .row-path { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty {
   max-width: 480px;
-  margin: 8vh auto 0;
+  margin: 0 auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   color: var(--muted);
 }
@@ -561,7 +568,8 @@ textarea, select {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  min-height: 100%;
+  flex: 1;
+  min-height: 0;
 }
 .discover-head h2 { margin: 0 0 6px; font-size: 22px; }
 .discover-form {

@@ -35,6 +35,7 @@ Covered automatically:
 - Repo icon candidates prefer `assets/icon.png` over `assets/logo.png` / `docs/logo.png`; empty tree has no icon
 - Icon allow-list rejects `.ssh` paths and `..` components
 - `.desktop` `Icon=mark` resolves to a sibling `mark.png`; `Icon=../.ssh/id.png` is ignored
+- Home scan skips `Pictures` and finds a clone under `Documents/GitHub`; `.local/share` is not fully walked when only `.local/bin` is allowed
 
 ## Tauri desktop
 

@@ -443,9 +443,11 @@ function renderGrid() {
   grid.innerHTML = "";
   grid.className = state.view === "list" ? "list" : "grid";
   if (!state.tools.length) {
+    grid.classList.add("hidden");
     renderEmpty();
     return;
   }
+  grid.classList.remove("hidden");
   empty.classList.add("hidden");
   state.tools.forEach((tool) => {
     if (state.view === "list") {
@@ -1178,19 +1180,22 @@ async function boot() {
 
 function bind() {
   mountIcons();
-  document.getElementById("nav").addEventListener("click", (ev) => {
-    const disc = ev.target.closest("#discoverNav");
-    if (disc) {
-      setDiscoverOpen(true);
-      return;
-    }
-    const btn = ev.target.closest("button[data-filter]");
-    if (!btn) return;
-    state.filter = btn.getAttribute("data-filter");
-    setDiscoverOpen(false);
-    document.querySelectorAll("#nav button[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
-    loadTools();
+  document.querySelectorAll("#nav button[data-filter]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      state.filter = btn.getAttribute("data-filter") || "all";
+      setDiscoverOpen(false);
+      document.querySelectorAll("#nav button[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      loadTools();
+    });
   });
+  const discNav = document.getElementById("discoverNav");
+  if (discNav) {
+    discNav.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      setDiscoverOpen(true);
+    });
+  }
   const search = document.getElementById("search");
   search.addEventListener("input", () => {
     state.query = search.value;

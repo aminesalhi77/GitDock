@@ -27,7 +27,101 @@ const EXCLUDE_DIR_NAMES: &[&str] = &[
     ".cache",
     ".git",
     "vendor",
+    "Pictures",
+    "Videos",
+    "Music",
+    "Movies",
+    "Public",
+    "Templates",
+    "Steam",
+    "steamapps",
+    "snap",
 ];
+
+const PROJECTISH_DIR_NAMES: &[&str] = &[
+    "projects",
+    "project",
+    "src",
+    "source",
+    "code",
+    "dev",
+    "git",
+    "github",
+    "repos",
+    "repo",
+    "workspace",
+    "work",
+    "developer",
+    "applications",
+    "downloads",
+    "desktop",
+    "bin",
+    "opt",
+    "tools",
+    "go",
+    "sites",
+];
+
+const CONTAINER_DIR_NAMES: &[&str] = &[
+    "documents",
+    "docs",
+    "onedrive",
+    "dropbox",
+    "google drive",
+    "icloud drive",
+];
+
+fn name_eq_any(name: &str, names: &[&str]) -> bool {
+    names.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
+fn is_projectish_name(name: &str) -> bool {
+    name_eq_any(name, PROJECTISH_DIR_NAMES)
+}
+
+fn is_container_name(name: &str) -> bool {
+    name_eq_any(name, CONTAINER_DIR_NAMES)
+}
+
+fn is_home_path(path: &Path) -> bool {
+    crate::paths::home_dir().is_some_and(|h| h == path)
+}
+
+fn inside_allowed(path: &Path, allowed: &[PathBuf]) -> bool {
+    allowed.iter().any(|a| path == a || path.starts_with(a))
+}
+
+fn toward_allowed(path: &Path, allowed: &[PathBuf]) -> bool {
+    allowed.iter().any(|a| a.starts_with(path))
+}
+
+fn is_gated_dir(path: &Path, root: &Path) -> bool {
+    if path == root {
+        return false;
+    }
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    name.starts_with('.') || matches!(name, "AppData" | "Library" | "Application Data")
+}
+
+/// Whether to recurse into `child` while walking `parent`.
+fn should_descend(parent: &Path, child: &Path, root: &Path, allowed: &[PathBuf]) -> bool {
+    if inside_allowed(child, allowed) || toward_allowed(child, allowed) {
+        return true;
+    }
+    if is_gated_dir(parent, root) && !inside_allowed(parent, allowed) {
+        return false;
+    }
+    let name = child.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if name_eq_any(name, EXCLUDE_DIR_NAMES) {
+        return false;
+    }
+    let parent_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let selective = (parent == root && is_home_path(parent)) || is_container_name(parent_name);
+    if !selective {
+        return true;
+    }
+    is_projectish_name(name) || is_container_name(name) || child.join(".git").exists()
+}
 
 #[derive(Debug, Clone)]
 pub struct ScanOptions {
@@ -93,7 +187,10 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
         }));
     }
 
-    for root in &opts.roots {
+    let mut roots = opts.roots.clone();
+    roots.sort_by_key(|r| u8::from(is_home_path(r)));
+
+    for root in &roots {
         if !root.exists() {
             continue;
         }
@@ -564,6 +661,9 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
         };
         for ent in rd.flatten() {
             let child = ent.path();
+            if child.is_dir() && !should_descend(path, &child, ctx.root, ctx.allowed) {
+                continue;
+            }
             walk(ctx, &child, depth + 1, next_link);
         }
         return;
@@ -614,7 +714,7 @@ fn is_excluded_dir(path: &Path) -> bool {
         }
     }
     match path.file_name().and_then(|s| s.to_str()) {
-        Some(name) => EXCLUDE_DIR_NAMES.contains(&name),
+        Some(name) => name_eq_any(name, EXCLUDE_DIR_NAMES),
         None => false,
     }
 }
@@ -1251,6 +1351,57 @@ mod tests {
             &allowed
         ));
         assert!(should_skip_dir(&home.join(".npm"), home, &allowed));
+        assert!(!should_descend(
+            &home.join(".local"),
+            &home.join(".local").join("share"),
+            home,
+            &allowed
+        ));
+        assert!(should_descend(
+            &home.join(".local"),
+            &home.join(".local").join("bin"),
+            home,
+            &allowed
+        ));
+    }
+
+    #[test]
+    fn skips_media_dirs_and_finds_documents_github() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-scan-home-{nanos}"));
+        fs::create_dir_all(home.join("Pictures").join("album")).unwrap();
+        fs::write(
+            home.join("Pictures").join("album").join("photo.png"),
+            b"img",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join("Documents").join("GitHub").join("hello").join(".git")).unwrap();
+        fs::write(
+            home.join("Documents")
+                .join("GitHub")
+                .join("hello")
+                .join(".git")
+                .join("config"),
+            "[remote \"origin\"]\n\turl = https://github.com/acme/hello.git\n",
+        )
+        .unwrap();
+        let tools = scan(&ScanOptions {
+            roots: vec![home.clone()],
+            include_unknown_executables: false,
+            ..ScanOptions::default()
+        });
+        assert!(
+            tools.iter().any(|t| t.github_repo.as_deref() == Some("hello")),
+            "expected Documents/GitHub clone, got {tools:?}"
+        );
+        assert!(
+            tools.iter().all(|t| !t.path.contains("Pictures")),
+            "must not index Pictures"
+        );
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
