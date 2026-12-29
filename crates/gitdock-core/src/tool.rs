@@ -249,8 +249,6 @@ pub fn runtime_from_shebang(path: &Path) -> Option<Runtime> {
         Some(Runtime::Python)
     } else if lower.contains("node") || lower.contains("nodejs") {
         Some(Runtime::Node)
-    } else if lower.contains("bash") || lower.contains("/sh") || lower.ends_with(" sh") {
-        Some(Runtime::Shell)
     } else {
         Some(Runtime::Shell)
     }

@@ -747,6 +747,7 @@ pub fn cleanup_part_files(dir: &Path) {
 
 /// Download an asset into `dest_dir`. Never executes the file.
 /// `checksum_listed` is true when a checksum asset existed on the release.
+#[allow(clippy::too_many_arguments)]
 pub fn download_asset(
     url: &str,
     filename: &str,
