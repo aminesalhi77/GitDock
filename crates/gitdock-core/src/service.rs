@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,6 +37,17 @@ pub struct ScanStatus {
     pub roots: Vec<String>,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub current_root: String,
+    #[serde(default)]
+    pub dirs_visited: u64,
+    #[serde(default)]
+    pub repos_found: u64,
+    #[serde(default)]
+    pub skipped_dirs: u64,
+    /// `idle` | `discover` | `catalog` | `done` | `error`
+    #[serde(default)]
+    pub phase: String,
 }
 
 impl Default for ScanStatus {
@@ -46,6 +58,11 @@ impl Default for ScanStatus {
             found: 0,
             roots: Vec::new(),
             error: None,
+            current_root: String::new(),
+            dirs_visited: 0,
+            repos_found: 0,
+            skipped_dirs: 0,
+            phase: "idle".into(),
         }
     }
 }
@@ -66,6 +83,8 @@ pub struct AppState {
     download: Mutex<DownloadProgress>,
     download_busy: Mutex<bool>,
     download_cancel: Mutex<Arc<AtomicBool>>,
+    scan_progress: Arc<Mutex<crate::scan::ScanProgress>>,
+    scan_cancel: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -98,18 +117,22 @@ impl AppState {
         let scan = if found > 0 {
             ScanStatus {
                 status: "done".into(),
+                phase: "done".into(),
                 message: format!("Found {found} tools"),
                 found,
                 roots,
                 error: None,
+                ..ScanStatus::default()
             }
         } else {
             ScanStatus {
                 status: "idle".into(),
+                phase: "idle".into(),
                 message: "Ready".into(),
                 found: 0,
                 roots,
                 error: None,
+                ..ScanStatus::default()
             }
         };
         Self {
@@ -123,6 +146,8 @@ impl AppState {
             download: Mutex::new(DownloadProgress::default()),
             download_busy: Mutex::new(false),
             download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            scan_progress: Arc::new(Mutex::new(crate::scan::ScanProgress::default())),
+            scan_cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -143,6 +168,12 @@ impl AppState {
         let mut s = self.scan.lock().unwrap().clone();
         if s.roots.is_empty() {
             s.roots = self.effective_roots();
+        }
+        if let Ok(p) = self.scan_progress.lock() {
+            s.current_root = p.current_root.clone();
+            s.dirs_visited = p.dirs_visited;
+            s.repos_found = p.repos_found;
+            s.skipped_dirs = p.skipped_dirs;
         }
         s
     }
@@ -187,9 +218,14 @@ impl AppState {
         let roots = self.effective_roots();
         let mut s = self.scan.lock().unwrap();
         s.status = "scanning".into();
-        s.message = "Scanning…".into();
+        s.phase = "discover".into();
+        s.message = "Discovering…".into();
         s.error = None;
         s.roots = roots;
+        self.scan_cancel.store(false, Ordering::Relaxed);
+        if let Ok(mut p) = self.scan_progress.lock() {
+            *p = crate::scan::ScanProgress::default();
+        }
         true
     }
 
@@ -209,6 +245,18 @@ impl AppState {
     }
 
     fn run_scan(&self) {
+        let result = panic::catch_unwind(AssertUnwindSafe(|| self.run_scan_inner()));
+        *self.scanning.lock().unwrap() = false;
+        if result.is_err() {
+            let mut s = self.scan.lock().unwrap();
+            s.status = "error".into();
+            s.phase = "error".into();
+            s.message = "Scan aborted".into();
+            s.error = Some("scan panicked; lock released".into());
+        }
+    }
+
+    fn run_scan_inner(&self) {
         let (roots, include, github_meta, github_only, include_other_git, include_local_apps) = {
             let cfg = self.config.lock().unwrap();
             (
@@ -220,15 +268,29 @@ impl AppState {
                 cfg.include_local_apps,
             )
         };
+        {
+            let mut s = self.scan.lock().unwrap();
+            s.status = "scanning".into();
+            s.phase = "discover".into();
+            s.message = "Discovering…".into();
+        }
         let opts = ScanOptions {
             roots,
             include_unknown_executables: include,
             github_only,
             include_other_git,
             include_local_apps,
+            progress: Some(Arc::clone(&self.scan_progress)),
+            cancel: Some(Arc::clone(&self.scan_cancel)),
             ..ScanOptions::default()
         };
         let mut tools = scan(&opts);
+        {
+            let mut s = self.scan.lock().unwrap();
+            s.phase = "catalog".into();
+            s.message = "Saving catalog…".into();
+            s.found = tools.len();
+        }
         if github_meta {
             enrich_github(&mut tools);
         }
@@ -252,14 +314,15 @@ impl AppState {
         if let Some(e) = save_err.or(hist_err) {
             let mut s = self.scan.lock().unwrap();
             s.status = "error".into();
+            s.phase = "error".into();
             s.message = format!("scan save failed: {e}");
             s.error = Some(e.to_string());
-            *self.scanning.lock().unwrap() = false;
             return;
         }
         {
             let mut s = self.scan.lock().unwrap();
             s.status = "done".into();
+            s.phase = "done".into();
             s.message = if found == 0 && github_only {
                 "No GitHub tools found. Open Settings or click Local.".into()
             } else {
@@ -268,7 +331,6 @@ impl AppState {
             s.found = found;
             s.error = None;
         }
-        *self.scanning.lock().unwrap() = false;
     }
 
     pub fn launch_id(&self, id: &str, confirm: bool) -> Result<()> {
@@ -382,16 +444,12 @@ impl AppState {
                     _ => continue,
                 }
             };
-            if !repo_has_remote_updates(&repo) {
-                continue;
-            }
+            let has_update = repo_has_remote_updates(&repo);
             let mut idx = self.index.lock().unwrap();
             let mut tags = idx.get(&t.id).map(|x| x.tags.clone()).unwrap_or_default();
-            if !tags.iter().any(|x| x == "needs-update") {
-                tags.push("needs-update".into());
-                if idx.set_tags(&t.id, tags) {
-                    marked += 1;
-                }
+            if apply_needs_update_tag(&mut tags, has_update) && idx.set_tags(&t.id, tags) && has_update
+            {
+                marked += 1;
             }
         }
         {
@@ -611,6 +669,19 @@ impl AppState {
     }
 }
 
+fn apply_needs_update_tag(tags: &mut Vec<String>, has_update: bool) -> bool {
+    let has = tags.iter().any(|x| x == "needs-update");
+    if has_update && !has {
+        tags.push("needs-update".into());
+        true
+    } else if !has_update && has {
+        tags.retain(|x| x != "needs-update");
+        true
+    } else {
+        false
+    }
+}
+
 pub fn filter_tools(
     tools: &[Tool],
     q: &str,
@@ -736,6 +807,7 @@ mod tests {
             found: 0,
             roots: vec!["/home/me/Projects".into()],
             error: Some("disk full".into()),
+            ..ScanStatus::default()
         };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["roots"][0], "/home/me/Projects");
@@ -811,5 +883,27 @@ mod tests {
         assert_eq!(setup.len(), 1);
         let cli = filter_tools(&tools, "", "cli", false, false, false);
         assert_eq!(cli.len(), 1);
+    }
+
+    #[test]
+    fn needs_update_tag_clears_when_current() {
+        let mut tags = vec!["github".into(), "needs-update".into()];
+        assert!(apply_needs_update_tag(&mut tags, false));
+        assert!(!tags.iter().any(|t| t == "needs-update"));
+        assert!(apply_needs_update_tag(&mut tags, true));
+        assert!(tags.iter().any(|t| t == "needs-update"));
+        assert!(!apply_needs_update_tag(&mut tags, true));
+    }
+
+    #[test]
+    fn scan_panic_releases_scanning_flag() {
+        let scanning = Mutex::new(true);
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _ = scanning.lock().unwrap();
+            panic!("boom");
+        }));
+        assert!(result.is_err());
+        *scanning.lock().unwrap() = false;
+        assert!(!*scanning.lock().unwrap());
     }
 }

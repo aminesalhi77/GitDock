@@ -189,6 +189,12 @@ export default function App() {
         ev.preventDefault();
         setPalette(true);
       }
+      if (ev.key === "Enter" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+        if (selected) {
+          ev.preventDefault();
+          tryLaunch(selected);
+        }
+      }
       if (ev.key === "Escape") {
         setPalette(false);
         setMenu(null);
@@ -197,7 +203,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const counts = useMemo(() => {
     const list = allTools;
@@ -416,6 +422,9 @@ export default function App() {
           <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
             <span className={cn("h-2 w-2 rounded-full bg-[var(--ok)]", scanning && "dot-pulse bg-[var(--muted)]")} />
             {status.message}
+            {scanning && (status.repos_found || status.dirs_visited)
+              ? ` · ${status.repos_found ?? 0} repos · ${status.dirs_visited ?? 0} dirs`
+              : ""}
           </div>
           <Button
             variant={config.github_only ? "ghost" : "outline"}
@@ -478,6 +487,8 @@ export default function App() {
                         <div className="flex items-center gap-2">
                           <div className="font-medium">{tool.name}</div>
                           <RuntimePill tool={tool} />
+                          {tool.missing_on_disk ? <Badge>missing</Badge> : null}
+                          {(tool.tags || []).includes("remote-mismatch") ? <Badge>remote changed</Badge> : null}
                         </div>
                         <div className="truncate text-xs text-[var(--muted)]">{tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}</div>
                         <div className="truncate font-mono text-[11px] text-[var(--muted)]">{actionPreview(tool)}</div>
@@ -511,7 +522,11 @@ export default function App() {
                           <ToolIcon tool={tool} />
                           <RuntimePill tool={tool} />
                         </div>
-                        <div className="font-medium leading-tight">{tool.name}</div>
+                        <div className="flex items-center gap-2 font-medium leading-tight">
+                          <span>{tool.name}</span>
+                          {tool.missing_on_disk ? <Badge>missing</Badge> : null}
+                          {(tool.tags || []).includes("remote-mismatch") ? <Badge>remote changed</Badge> : null}
+                        </div>
                         <div className="text-xs text-[var(--muted)]">
                           {tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}
                         </div>
@@ -751,12 +766,14 @@ function RuntimePill({ tool }: { tool: Tool }) {
 }
 
 function Empty({ status, scanning, githubOnly, onSettings, onRescan }: { status: ScanStatus; scanning: boolean; githubOnly: boolean; onSettings: () => void; onRescan: () => void }) {
+  const where = status.current_root ? ` under ${status.current_root}` : "";
+  const scanningCopy = `GitDock is discovering GitHub tools${where}. Nothing is executed during a scan.`;
   return (
     <div className="mx-auto max-w-lg py-16 text-center">
       <h2 className="text-xl font-semibold">{scanning ? "Scanning…" : "No tools yet"}</h2>
       <p className="mt-2 text-sm text-[var(--muted)]">
         {scanning
-          ? "GitDock is reading metadata under these folders. Nothing is executed during a scan."
+          ? scanningCopy
           : githubOnly
             ? "GitDock lists GitHub clones (folders with a .git remote on github.com), linked releases, and Discover downloads."
             : "GitDock looks through these folders for GitHub clones, AppImages, scripts, and desktop entries."}
@@ -812,6 +829,8 @@ function Detail({
         <Badge>{statusLabel(st)}</Badge>
         {docs ? <Badge>docs-only</Badge> : null}
         {!tool.trusted ? <Badge className="border-[var(--danger)] text-[var(--danger)]">untrusted</Badge> : null}
+        {tool.missing_on_disk ? <Badge>missing on disk</Badge> : null}
+        {(tool.tags || []).includes("remote-mismatch") ? <Badge>remote changed</Badge> : null}
       </div>
       <p className="mt-3 text-sm leading-relaxed">{blurb}</p>
       {stack ? <p className="mt-2 text-xs text-[var(--muted)]">Stack · {stack}</p> : null}

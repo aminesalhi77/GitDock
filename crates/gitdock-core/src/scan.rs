@@ -2,6 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::git::{find_github_in_text, parse_github_remote, read_origin_from_git_dir};
 use crate::hash::stable_id;
@@ -41,6 +44,10 @@ const EXCLUDE_DIR_NAMES: &[&str] = &[
     "snap",
     "dist",
     ".next",
+    ".cargo",
+    ".rustup",
+    ".godot",
+    ".npm",
 ];
 
 const PROJECTISH_DIR_NAMES: &[&str] = &[
@@ -201,6 +208,20 @@ pub struct ScanOptions {
     pub home: Option<PathBuf>,
     /// Injected host tools. `None` means probe `PATH` once per scan (read-only).
     pub host: Option<HostProfile>,
+    /// Cap when the walk root *is* `$HOME` so `~` is never an unbounded crawl.
+    pub max_home_depth: u32,
+    /// Wall-clock budget for a single `scan()` call.
+    pub max_millis: u64,
+    pub progress: Option<Arc<Mutex<ScanProgress>>>,
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ScanProgress {
+    pub current_root: String,
+    pub dirs_visited: u64,
+    pub repos_found: u64,
+    pub skipped_dirs: u64,
 }
 
 impl Default for ScanOptions {
@@ -218,6 +239,10 @@ impl Default for ScanOptions {
             allowed_hidden: Vec::new(),
             home: None,
             host: None,
+            max_home_depth: 2,
+            max_millis: 120_000,
+            progress: None,
+            cancel: None,
         }
     }
 }
@@ -289,10 +314,16 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
     let home = opts.home.clone().or_else(crate::paths::home_dir);
     let mut roots = opts.roots.clone();
     roots.sort_by_key(|r| u8::from(is_home_path(r.as_path(), home.as_deref())));
+    let started = Instant::now();
 
     for root in &roots {
         if !root.exists() {
             continue;
+        }
+        if let Some(p) = &opts.progress {
+            if let Ok(mut g) = p.lock() {
+                g.current_root = root.to_string_lossy().into_owned();
+            }
         }
         let mut ctx = WalkCtx {
             root,
@@ -302,6 +333,7 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             entries: &mut entries,
             allowed: &allowed,
             home: home.clone(),
+            started,
         };
         walk(&mut ctx, root, 0, 0);
     }
@@ -753,6 +785,26 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
                 _ => "gui".into(),
             };
         }
+        if tool.provenance_kind.is_empty() {
+            tool.provenance_kind = if tool.tags.iter().any(|t| t == "downloaded") {
+                "download_record".into()
+            } else if tool.tags.iter().any(|t| t == "github") && tool.remote_url.is_some() {
+                if Path::new(&tool.path).join(".git").exists() {
+                    "git_origin".into()
+                } else {
+                    "manifest_url".into()
+                }
+            } else if tool.github_key().is_some() {
+                "manifest_url".into()
+            } else {
+                "manual".into()
+            };
+        }
+        if let Some(u) = tool.remote_url.as_deref() {
+            if let Some(n) = crate::git::normalize_github_url(u) {
+                tool.remote_url = Some(n);
+            }
+        }
     }
     mark_duplicates(&mut tools);
     tools.sort_by(|a, b| {
@@ -772,10 +824,46 @@ struct WalkCtx<'a> {
     entries: &'a mut u64,
     allowed: &'a [PathBuf],
     home: Option<PathBuf>,
+    started: Instant,
+}
+
+fn walk_budget_hit(ctx: &WalkCtx<'_>) -> bool {
+    if *ctx.entries >= ctx.opts.max_entries {
+        return true;
+    }
+    if ctx.opts.cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return true;
+    }
+    ctx.started.elapsed() > Duration::from_millis(ctx.opts.max_millis.max(1))
+}
+
+fn depth_cap(ctx: &WalkCtx<'_>) -> u32 {
+    if is_home_path(ctx.root, ctx.home.as_deref()) {
+        ctx.opts.max_home_depth.min(ctx.opts.max_depth)
+    } else {
+        ctx.opts.max_depth
+    }
+}
+
+fn note_progress(ctx: &WalkCtx<'_>, skipped: bool, repo: bool) {
+    let Some(p) = &ctx.opts.progress else {
+        return;
+    };
+    let Ok(mut g) = p.lock() else {
+        return;
+    };
+    g.current_root = ctx.root.to_string_lossy().into_owned();
+    g.dirs_visited = g.dirs_visited.saturating_add(1);
+    if skipped {
+        g.skipped_dirs = g.skipped_dirs.saturating_add(1);
+    }
+    if repo {
+        g.repos_found = g.repos_found.saturating_add(1);
+    }
 }
 
 fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
-    if *ctx.entries >= ctx.opts.max_entries || depth > ctx.opts.max_depth {
+    if walk_budget_hit(ctx) || depth > depth_cap(ctx) {
         return;
     }
     let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -811,6 +899,7 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             return;
         }
         if is_excluded_dir(path) {
+            note_progress(ctx, true, false);
             // Still note .git on the parent without traversing.
             if path.file_name().and_then(|s| s.to_str()) == Some(".git") {
                 if let Some(parent) = path.parent() {
@@ -823,6 +912,7 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             return;
         }
         if should_skip_dir(path, ctx.root, ctx.allowed) {
+            note_progress(ctx, true, false);
             return;
         }
         inspect_dir(path, ctx.opts, ctx.dirs);
@@ -830,6 +920,7 @@ fn walk(ctx: &mut WalkCtx<'_>, path: &Path, depth: u32, symlink_depth: u32) {
             .dirs
             .get(path)
             .is_some_and(|d| d.has_git);
+        note_progress(ctx, false, stop_children);
         if stop_children {
             if let Some(info) = ctx.dirs.get_mut(path) {
                 probe_checkout(path, info);
@@ -1046,6 +1137,8 @@ const PROBE_SKIP: &[&str] = &[
     ".cache",
     "dist",
     ".next",
+    ".cargo",
+    ".rustup",
 ];
 const PROBE_MAX_DEPTH: u32 = 3;
 const PROBE_MAX_FILES: u32 = 200;
@@ -2541,6 +2634,9 @@ mod tests {
         assert!(is_excluded_path(Path::new("/home/me/proj/target/debug/foo")));
         assert!(is_excluded_path(Path::new("/home/me/proj/dist/bundle.js")));
         assert!(is_excluded_path(Path::new("/home/me/proj/.next/cache")));
+        assert!(is_excluded_path(Path::new("/home/me/.cargo/registry/src/x")));
+        assert!(is_excluded_path(Path::new("/home/me/.rustup/toolchains/x")));
+        assert!(is_excluded_path(Path::new("/home/me/proj/.godot/shader_cache")));
         assert!(!is_excluded_path(Path::new("/home/me/proj/src/main.rs")));
     }
 
@@ -3319,6 +3415,80 @@ CyberChef is a simple, intuitive web app for carrying out all manner of &quot;cy
             assert_eq!(tool.role, "web");
             assert_eq!(tool.framework.as_deref(), Some("Vite"));
         }
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn home_root_uses_shallow_depth_and_prunes_cargo() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-home-budget-{nanos}"));
+        fs::create_dir_all(home.join("near").join(".git")).unwrap();
+        fs::write(
+            home.join("near").join(".git").join("config"),
+            "[remote \"origin\"]\n\turl = https://github.com/acme/near.git\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join("mid").join("deep").join(".git")).unwrap();
+        fs::write(
+            home.join("mid")
+                .join("deep")
+                .join(".git")
+                .join("config"),
+            "[remote \"origin\"]\n\turl = https://github.com/acme/deep.git\n",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".cargo").join("registry")).unwrap();
+        fs::write(home.join(".cargo").join("registry").join("x"), b"x").unwrap();
+        let progress = Arc::new(Mutex::new(ScanProgress::default()));
+        let tools = scan(&ScanOptions {
+            roots: vec![home.clone()],
+            home: Some(home.clone()),
+            max_home_depth: 1,
+            progress: Some(progress.clone()),
+            ..ScanOptions::default()
+        });
+        assert!(
+            tools.iter().any(|t| t.github_repo.as_deref() == Some("near")),
+            "shallow home repo, got {tools:?}"
+        );
+        assert!(
+            tools
+                .iter()
+                .all(|t| t.github_repo.as_deref() != Some("deep")),
+            "home depth cap must skip nested clones"
+        );
+        assert!(tools.iter().all(|t| !t.path.contains(".cargo")));
+        let p = progress.lock().unwrap();
+        assert!(p.dirs_visited > 0);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn scan_honors_cancel_flag() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("gitdock-cancel-{nanos}"));
+        fs::create_dir_all(home.join("Projects").join("hello").join(".git")).unwrap();
+        fs::write(
+            home.join("Projects")
+                .join("hello")
+                .join(".git")
+                .join("config"),
+            "[remote \"origin\"]\n\turl = https://github.com/acme/hello.git\n",
+        )
+        .unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let tools = scan(&ScanOptions {
+            roots: vec![home.clone()],
+            cancel: Some(cancel),
+            ..ScanOptions::default()
+        });
+        assert!(tools.is_empty());
         let _ = fs::remove_dir_all(&home);
     }
 }

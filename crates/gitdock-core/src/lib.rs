@@ -24,7 +24,7 @@ pub use error::{Error, Result};
 pub use host::HostProfile;
 pub use index::ToolIndex;
 pub use plan::{LaunchPlan, RepoFacts};
-pub use scan::{scan, ScanOptions};
+pub use scan::{scan, ScanOptions, ScanProgress};
 pub use service::{AppState, ScanStatus};
 pub use store::{ScanRecord, Store, SCHEMA_VERSION};
 pub use tool::{
