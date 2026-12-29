@@ -208,18 +208,19 @@ impl AppState {
             enrich_github(&mut tools);
         }
         let found = tools.len();
-        {
+        let save_err = {
             let mut idx = self.index.lock().unwrap();
             idx.upsert_scanned(tools);
             idx.prune_missing();
-            if let Err(e) = idx.save() {
-                let mut s = self.scan.lock().unwrap();
-                s.status = "error".into();
-                s.message = format!("scan save failed: {e}");
-                s.error = Some(e.to_string());
-                *self.scanning.lock().unwrap() = false;
-                return;
-            }
+            idx.save().err()
+        };
+        if let Some(e) = save_err {
+            let mut s = self.scan.lock().unwrap();
+            s.status = "error".into();
+            s.message = format!("scan save failed: {e}");
+            s.error = Some(e.to_string());
+            *self.scanning.lock().unwrap() = false;
+            return;
         }
         {
             let mut s = self.scan.lock().unwrap();
@@ -247,7 +248,7 @@ impl AppState {
         if !tool.trusted && confirm {
             let mut idx = self.index.lock().unwrap();
             idx.set_trusted(id, true);
-            let _ = idx.save();
+            idx.save()?;
         }
         Ok(())
     }
@@ -267,7 +268,7 @@ impl AppState {
         let mut idx = self.index.lock().unwrap();
         let next = favorite.unwrap_or_else(|| idx.get(id).map(|t| !t.favorite).unwrap_or(true));
         if idx.set_favorite(id, next) {
-            let _ = idx.save();
+            idx.save()?;
             Ok(next)
         } else {
             Err(Error::new("unknown tool"))
@@ -277,7 +278,7 @@ impl AppState {
     pub fn set_trusted(&self, id: &str, trusted: bool) -> Result<bool> {
         let mut idx = self.index.lock().unwrap();
         if idx.set_trusted(id, trusted) {
-            let _ = idx.save();
+            idx.save()?;
             Ok(trusted)
         } else {
             Err(Error::new("unknown tool"))
@@ -287,7 +288,7 @@ impl AppState {
     pub fn forget(&self, id: &str) -> Result<()> {
         let mut idx = self.index.lock().unwrap();
         if idx.forget(id) {
-            let _ = idx.save();
+            idx.save()?;
             Ok(())
         } else {
             Err(Error::new("unknown tool"))
@@ -325,7 +326,7 @@ impl AppState {
     ) -> Result<()> {
         let mut idx = self.index.lock().unwrap();
         if idx.set_launch_opts(id, working_dir, env_vars) {
-            let _ = idx.save();
+            idx.save()?;
             Ok(())
         } else {
             Err(Error::new("unknown tool"))
@@ -358,7 +359,7 @@ impl AppState {
                 }
             }
         }
-        let _ = self.index.lock().unwrap().save();
+        self.index.lock().unwrap().save()?;
         Ok(marked)
     }
 
@@ -389,13 +390,9 @@ impl AppState {
             }
         }
         let token = self.github_token();
-        let mut repos = search_repos(q, cat, token.as_deref())?;
-        for rec in &mut repos {
-            if let Ok(rel) = self.discover_assets(&rec.owner, &rec.repo) {
-                rec.latest_tag = Some(rel.tag.clone());
-                rec.latest_downloads = rel.assets.iter().map(|a| a.download_count).sum();
-            }
-        }
+        // Search itself is one GitHub request. Do not fan out to /releases/latest
+        // per hit — that hung Discover and burned the rate limit before results.
+        let repos = search_repos(q, cat, token.as_deref())?;
         self.search_cache.lock().unwrap().insert(
             key,
             CacheEntry {
@@ -498,21 +495,26 @@ impl AppState {
             match result {
                 Ok(path) => {
                     let tool = tool_from_download(&path, &owner, &repo, description);
-                    {
+                    let save_err = {
                         let mut idx = st.index.lock().unwrap();
                         idx.insert_tool(tool);
-                        let _ = idx.save();
-                    }
+                        idx.save().err()
+                    };
                     let mut p = st.download.lock().unwrap();
-                    p.status = "done".into();
-                    if p.checksum == "unverified" {
-                        p.message = "Indexed as untrusted. Checksum file was present but SHA-256 could not be verified.".into();
-                    } else if p.checksum == "verified" {
-                        p.message = "Indexed as untrusted. SHA-256 verified. GitDock never auto-launches downloads.".into();
-                    } else {
-                        p.message = "Indexed as untrusted. GitDock never auto-launches downloads.".into();
-                    }
                     p.path = Some(path.to_string_lossy().into_owned());
+                    if let Some(e) = save_err {
+                        p.status = "error".into();
+                        p.message = format!("downloaded but could not update the index: {e}");
+                    } else {
+                        p.status = "done".into();
+                        if p.checksum == "unverified" {
+                            p.message = "Indexed as untrusted. Checksum file was present but SHA-256 could not be verified.".into();
+                        } else if p.checksum == "verified" {
+                            p.message = "Indexed as untrusted. SHA-256 verified. GitDock never auto-launches downloads.".into();
+                        } else {
+                            p.message = "Indexed as untrusted. GitDock never auto-launches downloads.".into();
+                        }
+                    }
                 }
                 Err(e) => {
                     cleanup_part_files(&dest_dir);
