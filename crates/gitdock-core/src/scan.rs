@@ -410,7 +410,11 @@ pub fn scan(opts: &ScanOptions) -> Vec<Tool> {
             github_repo: repo,
             remote_url: remote,
             description: info.and_then(|d| d.description.clone()),
-            icon_path: None,
+            icon_path: info.and_then(|d| {
+                d.icon_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned())
+            }),
             launch_command: quote_if_needed(&path.to_string_lossy()),
             launch_mode: LaunchMode::Terminal,
             confidence_score: CONFIDENCE_MED_SCRIPT,
@@ -729,21 +733,122 @@ fn peek_binaries(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn find_icon(dir: &Path) -> Option<PathBuf> {
-    for name in [
-        "icon.png",
-        "icon.svg",
-        "logo.png",
-        "logo.svg",
-        "app.png",
-        ".DirIcon",
-    ] {
-        let p = dir.join(name);
-        if p.is_file() {
+/// Repo-relative icon candidates, highest priority first.
+pub const ICON_CANDIDATES: &[&str] = &[
+    "assets/icon.png",
+    "assets/icon.svg",
+    "assets/logo.png",
+    "assets/logo.svg",
+    "app-icon.png",
+    "src-tauri/icons/icon.png",
+    "public/icon.png",
+    "docs/logo.png",
+    "icon.png",
+    "icon.svg",
+    "logo.png",
+    "logo.svg",
+];
+
+const BLOCKED_ICON_COMPONENTS: &[&str] = &[
+    ".git", ".ssh", ".gnupg", ".aws", ".docker", ".kube", ".netrc",
+];
+
+/// First existing candidate under `dir`, then a sibling `.desktop` `Icon=`.
+/// Read-only; never follows a `..` path.
+pub fn resolve_repo_icon(dir: &Path) -> Option<PathBuf> {
+    for rel in ICON_CANDIDATES {
+        let p = dir.join(rel);
+        if p.is_file() && icon_path_allowed(&p, dir) {
+            return Some(p);
+        }
+    }
+    desktop_icons_in_dir(dir)
+}
+
+fn desktop_icons_in_dir(dir: &Path) -> Option<PathBuf> {
+    let rd = fs::read_dir(dir).ok()?;
+    for ent in rd.flatten() {
+        let p = ent.path();
+        let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".desktop") {
+            continue;
+        }
+        if let Some(icon) = resolve_desktop_icon_file(&p) {
+            return Some(icon);
+        }
+    }
+    None
+}
+
+fn resolve_desktop_icon_file(desktop: &Path) -> Option<PathBuf> {
+    let text = read_capped(desktop, MAX_METADATA_BYTES)?;
+    let entry = parse_desktop_entry(&text)?;
+    resolve_desktop_icon(desktop, entry.icon.as_deref()?)
+}
+
+/// Resolve a `.desktop` `Icon=` value to a png/svg/ico file next to the entry
+/// (or an absolute path still under that directory). Theme names without a file
+/// are ignored — no icon-theme walk.
+pub fn resolve_desktop_icon(desktop_file: &Path, icon_value: &str) -> Option<PathBuf> {
+    let icon_value = icon_value.trim().trim_matches('"');
+    if icon_value.is_empty() {
+        return None;
+    }
+    let base = desktop_file.parent().unwrap_or(desktop_file);
+    let raw = Path::new(icon_value);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if raw.is_absolute() {
+        candidates.push(raw.to_path_buf());
+    } else {
+        candidates.push(base.join(raw));
+        if raw.extension().is_none() {
+            for ext in ["png", "svg", "ico"] {
+                candidates.push(base.join(format!("{icon_value}.{ext}")));
+            }
+        }
+    }
+    for p in candidates {
+        if p.is_file() && icon_path_allowed(&p, base) {
             return Some(p);
         }
     }
     None
+}
+
+/// Icons must live under the tool tree, be png/svg/ico, and not sit in secret dotdirs.
+pub fn icon_path_allowed(icon: &Path, tool_path: &Path) -> bool {
+    use std::path::Component;
+    if icon.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let blocked = icon.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|s| BLOCKED_ICON_COMPONENTS.contains(&s))
+    });
+    if blocked {
+        return false;
+    }
+    let ext = icon
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "svg" | "ico") {
+        return false;
+    }
+    let root = if tool_path.is_dir() {
+        tool_path
+    } else {
+        tool_path.parent().unwrap_or(tool_path)
+    };
+    crate::paths::is_under(icon, root)
+}
+
+fn find_icon(dir: &Path) -> Option<PathBuf> {
+    resolve_repo_icon(dir)
 }
 
 fn pick_launch(info: &DirInfo, claimed: &HashSet<PathBuf>) -> Option<(PathBuf, LaunchMode)> {
@@ -847,7 +952,11 @@ fn tool_from_desktop(path: &Path, roots: &[PathBuf], last_seen: &str) -> Option<
         .unwrap_or_else(|| file_stem_name(path));
     let terminal = entry.terminal;
     let comment = entry.comment;
-    let icon = entry.icon.filter(|i| Path::new(i).exists());
+    let icon = entry
+        .icon
+        .as_deref()
+        .and_then(|i| resolve_desktop_icon(path, i))
+        .map(|p| p.to_string_lossy().into_owned());
     Some(Tool {
         id: stable_id(ToolKind::DesktopEntry.as_str(), &path.to_string_lossy()),
         name,
@@ -1108,6 +1217,7 @@ fn looks_like_native_binary(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn exclude_node_modules_and_git_objects() {
@@ -1127,6 +1237,8 @@ mod tests {
         assert!(is_excluded_path(Path::new(
             "C:/Users/me/AppData/Local/Temp/x"
         )));
+        assert!(is_excluded_path(Path::new("/home/me/proj/.venv/bin/python")));
+        assert!(is_excluded_path(Path::new("/home/me/proj/target/debug/foo")));
         assert!(!is_excluded_path(Path::new("/home/me/proj/src/main.rs")));
     }
 
@@ -1145,6 +1257,46 @@ mod tests {
     }
 
     #[test]
+    fn icon_candidates_priority_and_fallback() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("gitdock-icon-{nanos}"));
+        fs::create_dir_all(dir.join("assets")).unwrap();
+        fs::create_dir_all(dir.join("docs")).unwrap();
+        fs::write(dir.join("docs").join("logo.png"), b"docs").unwrap();
+        fs::write(dir.join("assets").join("logo.png"), b"logo").unwrap();
+        fs::write(dir.join("assets").join("icon.png"), b"icon").unwrap();
+        let hit = resolve_repo_icon(&dir).expect("icon");
+        assert!(hit.ends_with("icon.png"), "{hit:?}");
+        assert!(hit.to_string_lossy().contains("assets"));
+        assert!(icon_path_allowed(&hit, &dir));
+        let empty = dir.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert!(resolve_repo_icon(&empty).is_none());
+        let secret = dir.join(".ssh").join("id.png");
+        fs::create_dir_all(secret.parent().unwrap()).unwrap();
+        fs::write(&secret, b"no").unwrap();
+        assert!(!icon_path_allowed(&secret, &dir));
+        let slip = dir.join("assets").join("..").join("icon.png");
+        assert!(!icon_path_allowed(&slip, &dir));
+        let desk_dir = dir.join("desk");
+        fs::create_dir_all(&desk_dir).unwrap();
+        fs::write(desk_dir.join("mark.png"), b"png").unwrap();
+        fs::write(
+            desk_dir.join("app.desktop"),
+            "[Desktop Entry]\nType=Application\nName=App\nExec=/bin/true\nIcon=mark\n",
+        )
+        .unwrap();
+        let from_name = resolve_desktop_icon(&desk_dir.join("app.desktop"), "mark").expect("name");
+        assert!(from_name.ends_with("mark.png"), "{from_name:?}");
+        let from_repo = resolve_repo_icon(&desk_dir).expect("desktop fallback");
+        assert!(from_repo.ends_with("mark.png"), "{from_repo:?}");
+        assert!(resolve_desktop_icon(&desk_dir.join("app.desktop"), "../.ssh/id.png").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn preferred_github_ignores_noisy_readme_mentions() {
         let dir = Path::new("/home/me/Projects/hello");

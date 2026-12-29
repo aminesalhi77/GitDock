@@ -123,10 +123,11 @@ impl AppState {
     }
 
     pub fn list_tools(&self, q: &str, filter: &str) -> Vec<Tool> {
+        let github_only = self.config.lock().unwrap().github_only;
         let idx = self.index.lock().unwrap();
         let mut tools = idx.tools.clone();
         mark_duplicates(&mut tools);
-        filter_tools(&tools, q, filter)
+        filter_tools(&tools, q, filter, github_only)
     }
 
     pub fn effective_roots(&self) -> Vec<String> {
@@ -516,16 +517,24 @@ impl AppState {
             .ok_or_else(|| Error::new("no icon"))?;
         let path = PathBuf::from(path);
         let tool_path = PathBuf::from(&tool.path);
-        let allowed = path.starts_with(&tool_path)
-            || tool_path.parent().is_some_and(|p| path.starts_with(p));
-        if !allowed {
+        if !crate::scan::icon_path_allowed(&path, &tool_path) {
             return Err(Error::new("icon path not allowed"));
         }
+        const MAX_ICON: u64 = 2 * 1024 * 1024;
+        let meta = fs::metadata(&path)?;
+        if meta.len() > MAX_ICON {
+            return Err(Error::new("icon too large"));
+        }
         let bytes = fs::read(&path)?;
-        let ctype = if path.extension().and_then(|s| s.to_str()) == Some("svg") {
-            "image/svg+xml"
-        } else {
-            "image/png"
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let ctype = match ext.as_str() {
+            "svg" => "image/svg+xml",
+            "ico" => "image/x-icon",
+            _ => "image/png",
         };
         Ok((bytes, ctype))
     }
@@ -540,18 +549,23 @@ impl AppState {
     }
 }
 
-pub fn filter_tools(tools: &[Tool], q: &str, filter: &str) -> Vec<Tool> {
+pub fn filter_tools(tools: &[Tool], q: &str, filter: &str, github_only: bool) -> Vec<Tool> {
     let mut out: Vec<Tool> = tools
         .iter()
-        .filter(|t| match filter {
-            "favorites" => t.favorite,
-            "cli" => t.launch_mode == LaunchMode::Terminal,
-            "gui" => t.launch_mode == LaunchMode::Gui,
-            "appimages" => t.kind == ToolKind::Appimage,
-            "repos" => t.kind == ToolKind::Repo,
-            "untrusted" => !t.trusted,
-            "needs-update" => t.tags.iter().any(|x| x == "needs-update"),
-            _ => true,
+        .filter(|t| {
+            if github_only && !t.has_github_provenance() {
+                return false;
+            }
+            match filter {
+                "favorites" => t.favorite,
+                "cli" => t.launch_mode == LaunchMode::Terminal,
+                "gui" => t.launch_mode == LaunchMode::Gui,
+                "appimages" => t.kind == ToolKind::Appimage,
+                "repos" => t.kind == ToolKind::Repo,
+                "untrusted" => !t.trusted,
+                "needs-update" => t.tags.iter().any(|x| x == "needs-update"),
+                _ => true,
+            }
         })
         .cloned()
         .collect();
@@ -636,5 +650,41 @@ mod tests {
             serde_json::from_str(r#"{"status":"idle","message":"Ready","found":0}"#).unwrap();
         assert!(s.roots.is_empty());
         assert!(s.error.is_none());
+    }
+
+    fn sample(id: &str, github: bool) -> Tool {
+        Tool {
+            id: id.into(),
+            name: id.into(),
+            path: format!("/tmp/{id}"),
+            github_owner: if github { Some("acme".into()) } else { None },
+            github_repo: if github { Some(id.into()) } else { None },
+            tags: if github {
+                vec!["github".into()]
+            } else {
+                vec![]
+            },
+            ..Tool::default()
+        }
+    }
+
+    #[test]
+    fn github_only_hides_local_without_provenance() {
+        let tools = vec![
+            sample("repo", true),
+            sample("localbin", false),
+            Tool {
+                id: "dl".into(),
+                name: "dl".into(),
+                path: "/tmp/dl".into(),
+                tags: vec!["downloaded".into()],
+                ..Tool::default()
+            },
+        ];
+        let shown = filter_tools(&tools, "", "all", true);
+        let ids: Vec<_> = shown.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["repo", "dl"]);
+        let all = filter_tools(&tools, "", "all", false);
+        assert_eq!(all.len(), 3);
     }
 }

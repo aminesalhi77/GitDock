@@ -15,6 +15,9 @@ pub struct AppConfig {
     pub include_unknown_executables: bool,
     #[serde(default)]
     pub github_metadata: bool,
+    /// When true (default), the main launcher hides tools without GitHub provenance.
+    #[serde(default = "default_true")]
+    pub github_only: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_accent")]
@@ -28,6 +31,10 @@ pub struct AppConfig {
     /// Optional GitHub token for Discover. Stored in config.json only; never logged.
     #[serde(default)]
     pub github_token: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_theme() -> String {
@@ -67,6 +74,7 @@ impl Default for AppConfig {
             scan_roots: Vec::new(),
             include_unknown_executables: false,
             github_metadata: false,
+            github_only: true,
             theme: default_theme(),
             accent: default_accent(),
             watch: false,
@@ -138,6 +146,7 @@ impl fmt::Debug for AppConfig {
             .field("scan_roots", &self.scan_roots)
             .field("include_unknown_executables", &self.include_unknown_executables)
             .field("github_metadata", &self.github_metadata)
+            .field("github_only", &self.github_only)
             .field("theme", &self.theme)
             .field("accent", &self.accent)
             .field("watch", &self.watch)
@@ -204,5 +213,12 @@ mod tests {
         assert!(is_loopback_bind("[::1]:4781"));
         assert!(!is_loopback_bind("0.0.0.0:4781"));
         assert!(!is_loopback_bind("192.168.1.2:4781"));
+    }
+
+    #[test]
+    fn github_only_defaults_true() {
+        let cfg: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(cfg.github_only);
+        assert!(AppConfig::default().github_only);
     }
 }

@@ -47,7 +47,7 @@ const state = {
   view: "grid",
   paletteIndex: 0,
   paletteHits: [],
-  config: { include_unknown_executables: false, github_metadata: false, theme: "system", accent: "terracotta", scan_roots: [], download_dir: null, github_token: "" },
+  config: { include_unknown_executables: false, github_metadata: false, github_only: true, theme: "system", accent: "terracotta", scan_roots: [], download_dir: null, github_token: "" },
   discoverOpen: false,
   discoverChip: "all",
   discoverHits: [],
@@ -330,10 +330,15 @@ function renderEmpty() {
     configure.classList.add("hidden");
     return;
   }
-  document.getElementById("emptyTitle").textContent = scanning ? "Scanning…" : "No tools yet";
+  const githubOnly = state.config.github_only !== false;
+  document.getElementById("emptyTitle").textContent = scanning
+    ? "Scanning…"
+    : (githubOnly ? "No GitHub tools yet" : "No tools yet");
   document.getElementById("emptyBody").textContent = scanning
     ? "GitDock is reading metadata under these folders. Nothing is executed during a scan."
-    : "GitDock looks through these folders for GitHub clones, AppImages, scripts, and desktop entries.";
+    : (githubOnly
+      ? "The All view lists GitHub clones, linked apps, and Discover downloads. Enable Show non-GitHub local tools to include other local binaries."
+      : "GitDock looks through these folders for GitHub clones, AppImages, scripts, and desktop entries.");
   const roots = scanRoots();
   rootsEl.innerHTML = "";
   if (roots.length) {
@@ -365,10 +370,24 @@ function bindCard(el, tool) {
   });
 }
 
+const FALLBACK_MARK = '<svg class="fallback-mark" viewBox="0 0 32 32" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" d="M8 20h16M10 20V12a6 6 0 0 1 12 0v8"/><circle cx="16" cy="11" r="2" fill="currentColor"/></svg>';
+
+function applyFallbackIcon(icon, tool) {
+  if (icon.classList.contains("fallback")) return;
+  icon.classList.add("fallback");
+  icon.style.background = "";
+  const mark = document.createElement("div");
+  mark.innerHTML = FALLBACK_MARK;
+  const mono = document.createElement("span");
+  mono.className = "mono";
+  mono.textContent = initials(tool.name);
+  icon.innerHTML = "";
+  icon.append(mark.firstChild, mono);
+}
+
 function makeIcon(tool, size) {
   const icon = document.createElement("div");
   icon.className = "card-icon";
-  icon.style.background = hue(tool.id);
   if (size) {
     icon.style.width = size;
     icon.style.height = size;
@@ -377,11 +396,11 @@ function makeIcon(tool, size) {
     const img = document.createElement("img");
     img.alt = "";
     img.src = `/api/icon?id=${encodeURIComponent(tool.id)}`;
-    invokeCmd("tool_icon", { id: tool.id }).then((src) => { if (src) img.src = src; }).catch(() => {});
-    img.addEventListener("error", () => { img.remove(); icon.textContent = initials(tool.name); });
+    invokeCmd("tool_icon", { id: tool.id }).then((src) => { if (src) img.src = src; }).catch(() => applyFallbackIcon(icon, tool));
+    img.addEventListener("error", () => applyFallbackIcon(icon, tool));
     icon.appendChild(img);
   } else {
-    icon.textContent = initials(tool.name);
+    applyFallbackIcon(icon, tool);
   }
   return icon;
 }
@@ -488,7 +507,7 @@ function renderDetail() {
     : "—";
   const clones = tool.clone_count && tool.clone_count > 1 ? `${tool.clone_count} clones` : "unique";
   body.innerHTML = `
-    <div class="card-icon" style="background:${hue(tool.id)};width:64px;height:64px;border-radius:14px;display:grid;place-items:center;font-size:20px;font-weight:700;color:#fffefb">${escapeHtml(initials(tool.name))}</div>
+    <div id="dIcon"></div>
     <h2>${escapeHtml(tool.name)}</h2>
     <div class="path">${escapeHtml(tool.path)}</div>
     <div class="card-meta" style="margin-top:10px">
@@ -516,6 +535,8 @@ function renderDetail() {
     </div>
   `;
   mountIcons(body);
+  const dIcon = document.getElementById("dIcon");
+  if (dIcon) dIcon.replaceWith(makeIcon(tool, "64px"));
   document.getElementById("dLaunch").onclick = () => tryLaunch(tool);
   document.getElementById("dPin").onclick = () => pin(tool);
   document.getElementById("dFav").onclick = () => favorite(tool);
@@ -979,9 +1000,35 @@ async function runDiscoverSearch(ev) {
   }
 }
 
+function applyLocalToggle() {
+  const showLocal = state.config.github_only === false;
+  const btn = document.getElementById("localToolsBtn");
+  if (btn) {
+    btn.classList.toggle("active", showLocal);
+    btn.title = showLocal ? "Hide non-GitHub local tools" : "Show non-GitHub local tools";
+  }
+  const box = document.getElementById("optShowLocal");
+  if (box) box.checked = showLocal;
+}
+
+async function setShowLocal(show) {
+  const prev = state.config.github_only;
+  state.config.github_only = !show;
+  applyLocalToggle();
+  try {
+    await invokeCmd("save_config", { config: state.config });
+    await loadTools();
+  } catch (e) {
+    state.config.github_only = prev;
+    applyLocalToggle();
+    showError(e.message || String(e));
+  }
+}
+
 function fillSettings() {
   document.getElementById("optUnknown").checked = !!state.config.include_unknown_executables;
   document.getElementById("optGithub").checked = !!state.config.github_metadata;
+  applyLocalToggle();
   const roots = scanRoots();
   document.getElementById("optRoots").value = (state.config.scan_roots && state.config.scan_roots.length
     ? state.config.scan_roots
@@ -1010,6 +1057,7 @@ async function loadConfig() {
     const accent = readStoredAccent() || state.config.accent || "terracotta";
     state.config.accent = accent;
     applyAccent(accent);
+    if (state.config.github_only === undefined) state.config.github_only = true;
     fillSettings();
   } catch (err) {
     showError(`Could not load settings: ${err.message || err}`);
@@ -1021,6 +1069,9 @@ async function loadConfig() {
 async function saveConfig() {
   state.config.include_unknown_executables = document.getElementById("optUnknown").checked;
   state.config.github_metadata = document.getElementById("optGithub").checked;
+  const showLocal = document.getElementById("optShowLocal");
+  state.config.github_only = !(showLocal && showLocal.checked);
+  applyLocalToggle();
   state.config.scan_roots = document.getElementById("optRoots").value
     .split("\n")
     .map((s) => s.trim())
@@ -1153,6 +1204,10 @@ function bind() {
   document.getElementById("settingsBtn").onclick = openSettings;
   document.getElementById("settingsClose").onclick = () => document.getElementById("settings").classList.add("hidden");
   document.getElementById("settingsSave").onclick = saveConfig;
+  const localBtn = document.getElementById("localToolsBtn");
+  if (localBtn) {
+    localBtn.onclick = () => setShowLocal(state.config.github_only !== false);
+  }
   const form = document.getElementById("discoverForm");
   if (form) form.addEventListener("submit", runDiscoverSearch);
   document.getElementById("discoverChips").addEventListener("click", (ev) => {
