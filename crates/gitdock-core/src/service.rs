@@ -24,7 +24,6 @@ use crate::time::now_iso8601;
 use crate::launch::{
     launch, open_folder, open_in_editor, open_readme_or_github, open_url, repo_has_remote_updates,
 };
-use crate::scan::{scan, ScanOptions};
 use crate::time::now_unix;
 use crate::tool::{mark_duplicates, LaunchMode, Tool, ToolKind};
 
