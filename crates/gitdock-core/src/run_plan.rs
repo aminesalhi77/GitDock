@@ -145,8 +145,9 @@ pub fn entry_path(facts: &RepoFacts) -> Option<String> {
 
 fn rel_to_root(facts: &RepoFacts, p: &std::path::Path) -> String {
     p.strip_prefix(&facts.root)
-        .map(|x| x.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 /// Deterministic one-line summary when README/manifest prose is missing or garbage.
