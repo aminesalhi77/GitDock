@@ -40,6 +40,9 @@ pub struct AppConfig {
     /// Optional GitHub token for Discover. Stored in config.json only; never logged.
     #[serde(default)]
     pub github_token: String,
+    /// Skip the startup animation. Off by default: it plays on every launch.
+    #[serde(default)]
+    pub skip_intro: bool,
 }
 
 fn default_true() -> bool {
@@ -108,6 +111,7 @@ impl Default for AppConfig {
             bind: default_bind(),
             download_dir: None,
             github_token: String::new(),
+            skip_intro: false,
         }
     }
 }
@@ -228,6 +232,17 @@ mod tests {
         assert_eq!(cfg.skin, "paper");
         assert_eq!(normalize_skin("Forge"), "forge");
         assert_eq!(normalize_skin("nope"), "paper");
+    }
+
+    #[test]
+    fn skip_intro_defaults_off_and_survives_old_configs() {
+        // A config.json written before this setting existed must still load,
+        // and the animation must play for it (skip_intro = false).
+        let old: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(!old.skip_intro);
+        assert!(!AppConfig::default().skip_intro);
+        let skip: AppConfig = serde_json::from_str(r#"{"skip_intro": true}"#).unwrap();
+        assert!(skip.skip_intro);
     }
 
     #[test]

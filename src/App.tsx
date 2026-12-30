@@ -25,17 +25,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
 import { actionPreview, cleanDesc, compactNumber, downloadPercent, formatBytes, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
 import { applyAccent, applySkin, applyTheme, cycleTheme, persistView, readAccent, readSkin, readTheme, readView } from "@/lib/theme";
-import { ACCENTS, RUNTIME_LABEL, SKINS, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
+import { RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import gitdockLogo from "@/assets/gitdock-logo.png";
+import { SettingsPane } from "@/components/SettingsPane";
 
-const BUILD = "0.2.1";
+const BUILD = "0.3.0";
 
 type Pane = "grid" | "discover" | "settings";
 type Filter = "all" | "ready" | "cli" | "gui" | "repos" | "needs-setup" | "docs" | "untrusted" | "favorites";
@@ -99,6 +99,7 @@ export default function App() {
   const [discoverChip, setDiscoverChip] = useState("all");
   const [discoverBusy, setDiscoverBusy] = useState(false);
   const [discoverTried, setDiscoverTried] = useState(false);
+  const [discoverSlow, setDiscoverSlow] = useState(false);
   const [rateText, setRateText] = useState("");
   const [dl, setDl] = useState<DownloadProgress | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; tool: Tool } | null>(null);
@@ -327,8 +328,10 @@ export default function App() {
     const started = Date.now();
     const seq = ++discoverSeq.current;
     setDiscoverBusy(true);
+    setDiscoverSlow(false);
     setDiscoverHits([]);
     setSelectedDiscover(null);
+    const slowTimer = window.setTimeout(() => setDiscoverSlow(true), 8000);
     try {
       const rows = await ipc.discoverSearch(discoverQ, cat);
       const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -345,7 +348,11 @@ export default function App() {
       if (err.status === 429) setRateText(err.message);
       else showError(err.message);
     } finally {
-      if (seq === discoverSeq.current) setDiscoverBusy(false);
+      window.clearTimeout(slowTimer);
+      if (seq === discoverSeq.current) {
+        setDiscoverBusy(false);
+        setDiscoverSlow(false);
+      }
     }
   }
 
@@ -360,10 +367,32 @@ export default function App() {
         extract: false,
       });
       toast("Cloning…");
-      for (let i = 0; i < 1500; i += 1) {
-        const p = await ipc.downloadProgress();
-        setDl(p);
-        if (p.status === "done" || p.status === "error" || p.status === "cancelled") break;
+      // No fixed poll cap: a big clone can take longer than any guess. Stop on a
+      // terminal status, or when progress has frozen for 5 minutes or polls keep failing.
+      let lastKey = "";
+      let lastChange = Date.now();
+      let failures = 0;
+      for (;;) {
+        try {
+          const p = await ipc.downloadProgress();
+          failures = 0;
+          setDl(p);
+          if (p.status === "done" || p.status === "error" || p.status === "cancelled") break;
+          const key = `${p.status}:${p.bytes}:${p.message}`;
+          if (key !== lastKey) {
+            lastKey = key;
+            lastChange = Date.now();
+          } else if (Date.now() - lastChange > 5 * 60_000) {
+            showError("The download stopped responding. Cancel it and try again.");
+            break;
+          }
+        } catch {
+          failures += 1;
+          if (failures >= 10) {
+            showError("Lost contact with the download. Check the download folder, then retry.");
+            break;
+          }
+        }
         await new Promise((r) => setTimeout(r, 200));
       }
       await loadTools();
@@ -688,6 +717,7 @@ export default function App() {
                   <div className="mb-3 flex items-center gap-2 text-sm text-[var(--muted)]">
                     <Loader2 className="h-4 w-4 spin text-[var(--accent)]" />
                     Searching GitHub…
+                    {discoverSlow ? " Still waiting. GitHub or your network is slow; it will fail with a message if it can't connect." : null}
                   </div>
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
                     {Array.from({ length: 8 }).map((_, i) => (
@@ -753,75 +783,17 @@ export default function App() {
           )}
 
           {pane === "settings" && (
-            <div key="settings" className="pane-in mx-auto max-w-[640px] p-2">
-              <h2 className="text-2xl font-semibold">Settings</h2>
-              <p className="mb-4 text-sm text-[var(--muted)]">Scan, GitHub, and appearance. Nothing is uploaded. Scanning never executes files.</p>
-              <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 0 }}>
-                <h4 className="mb-2 text-sm font-semibold">Scan</h4>
-                <label className="block text-sm">
-                  Scan roots (one path per line)
-                  <Textarea rows={5} value={(config.scan_roots || []).join("\n")} onChange={(e) => setConfig({ ...config, scan_roots: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })} />
-                </label>
-                <label className="mt-3 flex gap-2 text-sm"><input type="checkbox" checked={config.github_only} onChange={(e) => setConfig({ ...config, github_only: e.target.checked })} /> GitHub repos only</label>
-                <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={config.include_other_git} onChange={(e) => setConfig({ ...config, include_other_git: e.target.checked })} /> Also index git with no GitHub remote</label>
-                <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={config.include_local_apps} onChange={(e) => setConfig({ ...config, include_local_apps: e.target.checked })} /> Also index AppImages and desktop entries</label>
-                <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={config.include_unknown_executables} onChange={(e) => setConfig({ ...config, include_unknown_executables: e.target.checked })} /> Include unknown executables in Downloads</label>
-              </section>
-              <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 1 }}>
-                <h4 className="mb-2 text-sm font-semibold">GitHub</h4>
-                <label className="block text-sm">Clone folder (git clone destination; default is Downloads or home)
-                  <Input value={config.download_dir || ""} onChange={(e) => setConfig({ ...config, download_dir: e.target.value || null })} placeholder="Downloads or home" />
-                </label>
-                <label className="mt-2 block text-sm">GitHub token (optional, stored locally, never logged)
-                  <Input type="password" autoComplete="off" value={config.github_token} onChange={(e) => setConfig({ ...config, github_token: e.target.value })} />
-                </label>
-                <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={config.github_metadata} onChange={(e) => setConfig({ ...config, github_metadata: e.target.checked })} /> Fetch GitHub descriptions (opt-in, no local paths sent)</label>
-              </section>
-              <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 2 }}>
-                <h4 className="mb-2 text-sm font-semibold">Appearance</h4>
-                <p className="mb-2 text-xs text-[var(--muted)]">Skin changes radius, type, and density — not only the accent hue.</p>
-                <div className="mb-4 grid grid-cols-2 gap-2">
-                  {SKINS.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={cn(
-                        "rounded-gd border px-3 py-2 text-left text-sm transition-colors",
-                        skin === s.id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--border)] hover:bg-[var(--hover)]",
-                      )}
-                      onClick={() => {
-                        setSkin(s.id);
-                        setConfig((c) => ({ ...c, skin: s.id }));
-                        if (s.id === "night") {
-                          setTheme("dark");
-                          setConfig((c) => ({ ...c, skin: s.id, theme: "dark" }));
-                        }
-                      }}
-                    >
-                      <div className="font-medium">{s.label}</div>
-                      <div className="text-[11px] text-[var(--muted)]">{s.hint}</div>
-                    </button>
-                  ))}
-                </div>
-                <div className="mb-2 text-xs text-[var(--muted)]">Accent</div>
-                <div className="flex flex-wrap gap-2">
-                  {ACCENTS.map((a) => (
-                    <button
-                      key={a}
-                      type="button"
-                      className={cn("h-7 w-7 rounded-full border-2", accent === a ? "border-[var(--text)]" : "border-[var(--border)]")}
-                      style={{ background: a === "system" ? "conic-gradient(from 90deg, #c45c26, #1f6f8b, #2f6f4e, #b0892e, #6b4c7a, #4a5560)" : undefined }}
-                      data-accent={a}
-                      onClick={() => setAccent(a)}
-                    />
-                  ))}
-                </div>
-              </section>
-              <div className="flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => setPane("grid")}>Back</Button>
-                <Button onClick={saveSettings}>Save and rescan</Button>
-              </div>
-            </div>
+            <SettingsPane
+              config={config}
+              setConfig={setConfig}
+              skin={skin}
+              setSkin={setSkin}
+              setTheme={setTheme}
+              accent={accent}
+              setAccent={setAccent}
+              onBack={() => setPane("grid")}
+              onSave={saveSettings}
+            />
           )}
 
             </div>

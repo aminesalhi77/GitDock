@@ -27,6 +27,17 @@ use crate::launch::{
 use crate::time::now_unix;
 use crate::tool::{mark_duplicates, LaunchMode, Tool, ToolKind};
 
+/// Resets the download-busy flag when dropped (normal exit or panic).
+struct BusyReset<'a>(&'a Mutex<bool>);
+
+impl Drop for BusyReset<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = self.0.lock() {
+            *busy = false;
+        }
+    }
+}
+
 const DISCOVER_CACHE_SECS: u64 = 180;
 const AVATAR_CACHE_SECS: u64 = 3600;
 
@@ -73,6 +84,9 @@ impl Default for ScanStatus {
     }
 }
 
+/// Cached avatar bytes plus their content type.
+type AvatarCache = Mutex<HashMap<String, CacheEntry<(Vec<u8>, &'static str)>>>;
+
 struct CacheEntry<T> {
     at: u64,
     value: T,
@@ -86,7 +100,7 @@ pub struct AppState {
     scanning: Mutex<bool>,
     search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
     release_cache: Mutex<HashMap<String, CacheEntry<DiscoverRelease>>>,
-    avatar_cache: Mutex<HashMap<String, CacheEntry<(Vec<u8>, &'static str)>>>,
+    avatar_cache: AvatarCache,
     download: Mutex<DownloadProgress>,
     download_busy: Mutex<bool>,
     download_cancel: Mutex<Arc<AtomicBool>>,
@@ -623,6 +637,9 @@ impl AppState {
         let token = self.github_token();
         let st = Arc::clone(self);
         thread::spawn(move || {
+            // Clears the busy flag however this worker ends, including a panic,
+            // so one failed clone can never block every later download.
+            let _busy = BusyReset(&st.download_busy);
             let result = clone_github_repo(
                 &owner,
                 &repo,
@@ -635,6 +652,14 @@ impl AppState {
             );
             match result {
                 Ok(path) => {
+                    *st.download.lock().unwrap() = DownloadProgress {
+                        status: "indexing".into(),
+                        bytes: 0,
+                        total: 0,
+                        message: format!("Indexing {owner}/{repo}…"),
+                        path: Some(path.to_string_lossy().into_owned()),
+                        checksum: String::new(),
+                    };
                     let mut tools = {
                         let opts = ScanOptions {
                             roots: vec![path.clone()],
@@ -681,7 +706,6 @@ impl AppState {
                     }
                 }
             }
-            *st.download_busy.lock().unwrap() = false;
         });
         Ok(())
     }
@@ -984,8 +1008,10 @@ mod tests {
         let payload: Box<dyn Any + Send> = Box::new("boom");
         let msg = panic_message(payload.as_ref());
         assert_eq!(msg, "scan panicked: boom");
-        let mut s = ScanStatus::default();
-        s.last_error = Some(msg);
+        let s = ScanStatus {
+            last_error: Some(msg),
+            ..Default::default()
+        };
         assert_eq!(s.last_error.as_deref(), Some("scan panicked: boom"));
     }
 }

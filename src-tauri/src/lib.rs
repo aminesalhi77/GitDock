@@ -159,15 +159,21 @@ fn open_github_page(
         .map_err(|e| e.message().to_string())
 }
 
+// Async + spawn_blocking: a plain (sync) Tauri command runs on the UI thread, so a
+// slow GitHub request would freeze the whole window while the spinner turns.
 #[tauri::command(rename_all = "snake_case")]
-fn discover_search(
-    state: tauri::State<Arc<AppState>>,
+async fn discover_search(
+    state: tauri::State<'_, Arc<AppState>>,
     q: String,
     category: Option<String>,
 ) -> Result<Vec<DiscoverRepo>, String> {
-    state
-        .discover_search(&q, &category.unwrap_or_else(|| "all".into()))
-        .map_err(|e| e.message().to_string())
+    let state = state.inner().clone();
+    block_db(move || {
+        state
+            .discover_search(&q, &category.unwrap_or_else(|| "all".into()))
+            .map_err(|e| e.message().to_string())
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -187,14 +193,18 @@ async fn discover_icon(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn discover_assets(
-    state: tauri::State<Arc<AppState>>,
+async fn discover_assets(
+    state: tauri::State<'_, Arc<AppState>>,
     owner: String,
     repo: String,
 ) -> Result<DiscoverRelease, String> {
-    state
-        .discover_assets(&owner, &repo)
-        .map_err(|e| e.message().to_string())
+    let state = state.inner().clone();
+    block_db(move || {
+        state
+            .discover_assets(&owner, &repo)
+            .map_err(|e| e.message().to_string())
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]

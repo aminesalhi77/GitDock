@@ -39,7 +39,7 @@ Covered automatically:
 - Home scan skips `Pictures` and finds a clone under `Documents/GitHub`; `.local/share` is not fully walked when only `.local/bin` is allowed
 - GitHub-only scan indexes a `github.com` `.git` origin, skips GitLab origins and bare AppImages; extras flags bring those back
 - Home scan indexes `~/GitDock` from a Cargo.toml GitHub URL and `~/acme/cli` via a nested `.git` origin, without walking `Pictures`
-- Desktop UI is version 0.2.0 (React + Vite + Tailwind + shadcn/ui): cards use a tool logo, then a language glyph (never letter logos, never a GitHub profile photo as the 64px face, never guessed `raw.githubusercontent.com` URLs); click slides the grid left for the detail pane (no X); Home cards show Start + Fork; Launch refuses README/random `.py`; empty Launch Inspects with a caveat; Discover Search queries GitHub and shows language + stars + forks; Install on a hit runs `git clone` into Downloads (or home, or Settings) and does not auto-launch
+- Desktop UI is version 0.3.0 (React + Vite + Tailwind + shadcn/ui): cards use a tool logo, then a language glyph (never letter logos, never a GitHub profile photo as the 64px face, never guessed `raw.githubusercontent.com` URLs); click slides the grid left for the detail pane (no X); Home cards show Start + Fork; Launch refuses README/random `.py`; empty Launch Inspects with a caveat; Discover Search queries GitHub and shows language + stars + forks; Install on a hit runs `git clone` into Downloads (or home, or Settings) and does not auto-launch
 - Index persists to `gitdock.sqlite` (WAL, versioned migrations) under the app data dir; tools, run plans, citations, trust/favorites, and scan history round-trip; legacy `index.json` is imported once
 - Nested `game/project.godot` is indexed as `gui-game`; missing Godot binary leaves Launch empty with “install Godot”; root `project.godot` launches `godot --path .` when the engine is on PATH
 - Cargo workspace without `default-run` Inspects; `package.json` `scripts.dev` is a `dev-server`; `pyproject.toml` `[project.scripts]` uses `uv run`; docs-only repos keep a `docs-only` badge
@@ -52,7 +52,7 @@ On a machine with WebKitGTK (Linux), WebView2 (Windows), or WKWebView (macOS) an
 ```sh
 rm -f .cargo/config.toml   # CI only: use crates.io for the Tauri graph
 npm install
-npm run tauri build -- --bundles deb,rpm,pacman,appimage   # Linux
+npm run tauri build -- --bundles pacman   # Linux (pacman only)
 ```
 
 Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest`, and `windows-latest`.
@@ -67,7 +67,6 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Click opens the detail panel; Home cards show Start + Fork; double-click / Start launches when a plan exists
 - [ ] CLI tool opens in a terminal emulator (`wt` on Windows, Terminal.app on macOS)
 - [ ] GUI tool starts without a terminal
-- [ ] AppImage starts, or a FUSE error is shown if FUSE is missing (Linux)
 - [ ] Untrusted first launch shows the exact command and requires confirmation
 - [ ] Create desktop icon writes a valid `.desktop` / `.app` / `.lnk` and launches
 - [ ] Favorite, Forget, Open folder, Open README, Open GitHub from the context menu
@@ -106,7 +105,12 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] `gitdock serve --bind 0.0.0.0:4781` is refused; `127.0.0.1:4781` works
 - [ ] Config backup/`export_public` JSON has no token
 - [ ] Two clones of the same origin show `N clones`; a README that only mentions the repo does not
-- [ ] Tag `v0.2.0` release workflow builds Linux deb/rpm/pacman/AppImage, macOS app/dmg, Windows msi/nsis
+- [ ] Tag `v0.3.0` release workflow builds Linux pacman, macOS app/dmg, Windows msi/nsis
+- [ ] Startup intro plays about 9 s on every launch, then the mark lands on the sidebar icon (same pixels)
+- [ ] Settings > Appearance > "Skip startup animation" stops the intro on the next launch; unchecking brings it back
+- [ ] "Preview intro" plays the intro once even when skip is checked
+- [ ] Discover search: the window keeps repainting while GitHub is slow, the spinner shows a "Still waiting" note after 8 s, and a stalled request fails within about 30 s
+- [ ] Discover install: `git clone --depth 1` finishes for a large repo, and a stalled clone fails with "clone stalled" after 2 minutes instead of hanging
 - [ ] All view is GitHub-only by default; Local / Settings “Show non-GitHub local tools” reveals the rest without a new IPC command
 - [ ] Repo with `assets/icon.png` shows that image after a short shimmer; repo with no icon shows a language glyph (never letters) and never a broken `[?]` image
 - [ ] Icon endpoint refuses paths outside the tool tree and secret dotdirs

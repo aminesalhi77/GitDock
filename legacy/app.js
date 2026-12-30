@@ -225,6 +225,8 @@ async function httpInvoke(cmd, args) {
       return json("/api/open-folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
     case "open_readme":
       return json("/api/open-readme", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
+    case "open_github_page":
+      return json("/api/open-github-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: args.owner, repo: args.repo, page: args.page || "view" }) });
     case "open_github":
       return json("/api/open-github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
     case "open_editor":

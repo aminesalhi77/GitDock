@@ -29,7 +29,7 @@ pub fn tokenize(s: &str) -> Vec<String> {
 }
 
 fn push_token(out: &mut Vec<String>, cur: &mut String) {
-    let keep = cur.len() >= 2 && !STOP.iter().any(|s| *s == cur.as_str());
+    let keep = cur.len() >= 2 && !STOP.contains(&cur.as_str());
     if keep {
         out.push(std::mem::take(cur));
     } else {

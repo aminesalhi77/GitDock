@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -1125,7 +1125,7 @@ pub fn clone_destination(parent: &Path, repo: &str) -> Result<PathBuf> {
 /// Parse `git clone --progress` stderr (`Receiving objects: 45% (45/100)`).
 pub fn parse_git_progress(text: &str) -> Option<(u64, u64)> {
     let mut best = None;
-    for raw in text.split(|c| c == '\r' || c == '\n') {
+    for raw in text.split(['\r', '\n']) {
         let line = raw.trim();
         if !line.contains("Receiving objects:") && !line.contains("Resolving deltas:") {
             continue;
@@ -1161,6 +1161,37 @@ fn git_bin() -> Result<&'static str> {
     Err(Error::new(
         "git is not installed. Install git to clone repositories.",
     ))
+}
+
+/// git aborts an HTTP transfer slower than this (bytes/s) for `CLONE_LOW_SPEED_SECS`.
+const CLONE_LOW_SPEED_BYTES: u32 = 1000;
+const CLONE_LOW_SPEED_SECS: u32 = 30;
+/// GitDock kills a clone that prints nothing for this long, even if HTTP trickles.
+const CLONE_STALL_SECS: u64 = 120;
+
+/// Arguments for `git clone`. Shallow (latest commit only) so a repo with a long
+/// history does not take minutes; `--single-branch` skips the other branches.
+pub fn clone_args(url: &str, dest: &Path, token: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "-c".to_string(),
+        format!("http.lowSpeedLimit={CLONE_LOW_SPEED_BYTES}"),
+        "-c".to_string(),
+        format!("http.lowSpeedTime={CLONE_LOW_SPEED_SECS}"),
+    ];
+    if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("-c".to_string());
+        args.push(format!("http.extraHeader=Authorization: Bearer {t}"));
+    }
+    args.extend([
+        "clone".to_string(),
+        "--progress".to_string(),
+        "--depth".to_string(),
+        "1".to_string(),
+        "--single-branch".to_string(),
+        url.to_string(),
+        dest.to_string_lossy().into_owned(),
+    ]);
+    args
 }
 
 /// `git clone https://github.com/owner/repo.git` into `dest_dir/repo`.
@@ -1204,12 +1235,7 @@ pub fn clone_github_repo(
         checksum: String::new(),
     });
     let mut cmd = Command::new(git);
-    if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
-        cmd.arg("-c")
-            .arg(format!("http.extraHeader=Authorization: Bearer {t}"));
-    }
-    cmd.args(["clone", "--progress", &url])
-        .arg(&dest)
+    cmd.args(clone_args(&url, &dest, token))
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1233,6 +1259,7 @@ pub fn clone_github_repo(
     }
     let mut log = String::new();
     let dest_s = dest.to_string_lossy().into_owned();
+    let mut last_output = Instant::now();
     loop {
         if cancel.load(Ordering::SeqCst) {
             let _ = child.kill();
@@ -1240,7 +1267,16 @@ pub fn clone_github_repo(
             let _ = fs::remove_dir_all(&dest);
             return Err(Error::new("download cancelled"));
         }
+        if last_output.elapsed() > Duration::from_secs(CLONE_STALL_SECS) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_dir_all(&dest);
+            return Err(Error::new(format!(
+                "clone stalled: no data from GitHub for {CLONE_STALL_SECS} s. Retry."
+            )));
+        }
         while let Ok(chunk) = rx.try_recv() {
+            last_output = Instant::now();
             log.push_str(&chunk);
             if log.len() > 12_000 {
                 log = log[log.len() - 4_000..].to_string();
@@ -1295,6 +1331,23 @@ pub fn clone_github_repo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clone_args_are_shallow_and_bounded() {
+        let args = clone_args(
+            "https://github.com/o/r.git",
+            Path::new("/tmp/r"),
+            None,
+        );
+        let has = |s: &str| args.iter().any(|a| a == s);
+        assert!(has("--depth"));
+        assert!(has("--single-branch"));
+        assert!(has("http.lowSpeedLimit=1000"));
+        assert!(has("http.lowSpeedTime=30"));
+        assert!(!args.iter().any(|a| a.contains("Authorization")));
+        let with_token = clone_args("https://github.com/o/r.git", Path::new("/tmp/r"), Some(" t "));
+        assert!(with_token.iter().any(|a| a == "http.extraHeader=Authorization: Bearer t"));
+    }
 
     #[test]
     fn clone_url_is_github_https() {
