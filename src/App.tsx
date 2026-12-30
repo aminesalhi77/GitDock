@@ -35,7 +35,7 @@ import { ACCENTS, RUNTIME_LABEL, SKINS, type AppConfig, type DiscoverRepo, type 
 import { cn } from "@/lib/utils";
 import gitdockLogo from "@/assets/gitdock-logo.png";
 
-const BUILD = "0.2.0";
+const BUILD = "0.2.1";
 
 type Pane = "grid" | "discover" | "settings";
 type Filter = "all" | "ready" | "cli" | "gui" | "repos" | "needs-setup" | "docs" | "untrusted" | "favorites";
@@ -378,7 +378,7 @@ export default function App() {
     <div className="flex h-full bg-[var(--bg)] text-[var(--text)]">
       <aside className="flex w-[var(--sidebar-w)] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)]">
         <div className="flex items-center gap-3 px-4 py-4">
-          <img src={gitdockLogo} alt="" className="h-9 w-9 rounded-[22%] shadow-sm" />
+          <img src={gitdockLogo} alt="GitDock" className="h-12 w-12 rounded-[22%] shadow-sm" />
           <div>
             <div className="font-semibold tracking-tight">GitDock</div>
             <div className="text-[11px] text-[var(--muted)]">v{BUILD} · Local GitHub tools</div>
