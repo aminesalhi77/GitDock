@@ -263,7 +263,7 @@ fn url_encode(s: &str) -> String {
     for b in s.as_bytes() {
         match *b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
-            b' ' => out.push('+'),
+            b' ' => out.push_str("%20"),
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -491,10 +491,12 @@ fn curl_download(
         "-sS".into(),
         "-L".into(),
         "--fail".into(),
+        "--globoff".into(),
+        "--http1.1".into(),
         "-o".into(),
         part.to_string_lossy().into_owned(),
-        "-H".into(),
-        "User-Agent: GitDock".into(),
+        "-A".into(),
+        "GitDock/0.2".into(),
         "--max-time".into(),
         "300".into(),
     ];
@@ -900,10 +902,12 @@ fn download_small_text(url: &str, token: Option<&str>) -> Result<String> {
         "-sS".into(),
         "-L".into(),
         "--fail".into(),
+        "--globoff".into(),
+        "--http1.1".into(),
         "--max-time".into(),
         "12".into(),
-        "-H".into(),
-        "User-Agent: GitDock".into(),
+        "-A".into(),
+        "GitDock/0.2".into(),
     ];
     if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
         args.push("-H".into());
@@ -991,6 +995,12 @@ pub fn ensure_download_dir(configured: Option<&PathBuf>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_encode_spaces_as_percent() {
+        assert_eq!(url_encode("ripgrep cli"), "ripgrep%20cli");
+        assert!(url_encode("a/b").contains("%2F"));
+    }
 
     #[test]
     fn sanitize_blocks_traversal() {
