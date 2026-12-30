@@ -94,6 +94,13 @@ export function runtimeInstallCommand(need: string, os = hostOs()): string {
   return table[key]?.[os] || "";
 }
 
+export function compactNumber(n: number): string {
+  const v = Math.max(0, Number(n) || 0);
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(Math.round(v));
+}
+
 export function formatBytes(n: number): string {
   const v = Math.max(0, Number(n) || 0);
   if (v < 1024) return `${Math.round(v)} B`;

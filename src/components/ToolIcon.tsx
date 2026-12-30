@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { initials } from "@/lib/text";
+import { LanguageMark } from "@/components/LanguageMark";
 import { ipc } from "@/lib/ipc";
 import type { Tool } from "@/lib/types";
 
@@ -37,10 +37,19 @@ function darkTheme(): boolean {
   return document.documentElement.getAttribute("data-theme") === "dark";
 }
 
-export function ToolIcon({ tool, size }: { tool: Pick<Tool, "id" | "name" | "icon_path">; size?: string }) {
+export function ToolIcon({
+  tool,
+  size,
+  kind,
+}: {
+  tool: Pick<Tool, "id" | "name" | "icon_path"> & { runtime?: string | null };
+  size?: string;
+  kind?: string | null;
+}) {
   const [src, setSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(!!(tool.icon_path && tool.id));
   const [well, setWell] = useState(false);
+  const mark = kind || tool.runtime || tool.name;
 
   useEffect(() => {
     let alive = true;
@@ -91,12 +100,9 @@ export function ToolIcon({ tool, size }: { tool: Pick<Tool, "id" | "name" | "ico
     <div
       className={`card-icon fallback ${loading ? "is-icon-loading" : ""} ${src ? "has-logo" : ""} ${well ? "has-well" : ""}`}
       style={size ? { width: size, height: size } : undefined}
+      title={src ? undefined : String(kind || tool.runtime || "")}
     >
-      {src ? (
-        <img src={src} alt="" style={{ opacity: 1 }} />
-      ) : (
-        <span className="text-base font-bold text-[var(--accent)]">{initials(tool.name)}</span>
-      )}
+      {src ? <img src={src} alt="" style={{ opacity: 1 }} /> : <LanguageMark kind={mark} title={tool.name} />}
     </div>
   );
 }

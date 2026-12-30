@@ -78,6 +78,8 @@ export type DiscoverRepo = {
   repo: string;
   description?: string | null;
   stars?: number;
+  forks?: number;
+  language?: string | null;
   license?: string | null;
   latest_tag?: string | null;
   html_url?: string;

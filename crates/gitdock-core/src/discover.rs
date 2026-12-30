@@ -23,6 +23,9 @@ pub struct DiscoverRepo {
     pub repo: String,
     pub description: Option<String>,
     pub stars: u64,
+    #[serde(default)]
+    pub forks: u64,
+    pub language: Option<String>,
     pub license: Option<String>,
     pub html_url: String,
     pub latest_tag: Option<String>,
@@ -85,6 +88,8 @@ struct SearchItem {
     full_name: Option<String>,
     description: Option<String>,
     stargazers_count: Option<u64>,
+    forks_count: Option<u64>,
+    language: Option<String>,
     html_url: Option<String>,
     license: Option<LicenseField>,
 }
@@ -369,6 +374,8 @@ pub fn search_repos(query: &str, category: &str, token: Option<&str>) -> Result<
             repo: repo.clone(),
             description: item.description,
             stars: item.stargazers_count.unwrap_or(0),
+            forks: item.forks_count.unwrap_or(0),
+            language: item.language.filter(|s| !s.trim().is_empty()),
             license: item
                 .license
                 .and_then(|l| l.spdx_id)
