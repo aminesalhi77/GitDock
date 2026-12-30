@@ -810,6 +810,7 @@ export default function App() {
               <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 2 }}>
                 <h4 className="mb-2 text-sm font-semibold">Appearance</h4>
                 <p className="mb-2 text-xs text-[var(--muted)]">Skin changes radius, type, and density — not only the accent hue.</p>
+                <label className="mb-3 flex gap-2 text-sm"><input type="checkbox" checked={!!config.skip_intro} onChange={(e) => setConfig({ ...config, skip_intro: e.target.checked })} /> Skip startup animation</label>
                 <div className="mb-4 grid grid-cols-2 gap-2">
                   {SKINS.map((s) => (
                     <button

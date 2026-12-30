@@ -72,6 +72,7 @@ export type AppConfig = {
   bind: string;
   download_dir?: string | null;
   github_token: string;
+  skip_intro?: boolean;
 };
 
 export type DiscoverRepo = {
