@@ -58,9 +58,9 @@ Dual-licensed MIT OR Apache-2.0.
 
 ## Discover and downloads (Phase 19)
 
-Discover is an opt-in GitHub search UI. The scanner stays offline. Network happens only after the user opens Discover and searches, or clicks Download. There is no clone, fork, pull, push, or PR UI.
+Discover is an opt-in GitHub search UI. The scanner stays offline. Network happens only after the user opens Discover and searches, or clicks Install. There is still no pull, push, Issues, Actions, or PR UI — GitDock is not a GitHub dashboard.
 
-Release assets are scored for the host OS/arch (Linux AppImage/tar.gz, macOS dmg, Windows msi/exe). Downloads stream to a `.part` file in `~/Applications/GitDock` on macOS when that folder exists, otherwise `~/.local/share/gitdock/downloads`. Names are sanitized (no `..` / separators). Archives are listed first and rejected on zip-slip. SHA-256 is checked when a checksum asset is present. Failures delete the partial file. Binaries are never executed on download; the index records them as `untrusted` with a `downloaded` tag so a later scan does not drop them.
+Release-asset scoring remains in core (Linux AppImage/tar.gz, macOS dmg, Windows msi/exe) for checksummed archives. Names are sanitized (no `..` / separators). Archives are listed first and rejected on zip-slip. SHA-256 is checked when a checksum asset is present. Failures delete the partial file. Binaries are never executed on download. **Install in the UI is `git clone` (Phase 24),** not a GitHub release-asset file.
 
 GitHub HTTP uses `curl` to `api.github.com` (plus GitHub release CDNs for assets). An optional token lives in `config.json` only and is never written to the git repo or logs. Search/release JSON is cached in memory for three minutes. Rate-limit responses surface in the Discover banner.
 
@@ -76,17 +76,17 @@ Archive extract lists members first and rejects zip-slip, absolute paths, drive 
 
 Clone badges count only high-confidence git origins that share owner/repo. README/manifest GitHub URLs must match the directory name (or be the sole URL); noisy multi-repo READMEs are ignored so forks, mirrors, and vendored mentions do not look like extra clones.
 
-Desktop package version is `0.1.0` in `package.json`, `src-tauri/tauri.conf.json`, crate manifests, and `.github/workflows/release.yml` bundle targets.
+Desktop package version is `0.2.0` in `package.json` and `src-tauri/tauri.conf.json`. Library crate manifests may still read `0.1.0`.
 
 ## GitHub-only launcher and repo icons (Phase 21)
 
 `AppConfig.github_only` defaults to true and now drives **scan and** the All list. The walker treats `.git` as a beacon: it reads `remote.origin.url` (never `.git/objects`) and stops descending that checkout. Only `github.com` origins are indexed unless **Also index git with no GitHub remote** is on. AppImages and `.desktop` entries without GitHub metadata are skipped unless **Also index AppImages and desktop entries** is on, or the topbar **Local** control turns `github_only` off (which rescans). Discover `downloaded` records still survive a later scan. Settings is grouped Scan / GitHub / Appearance to match the rest of the GitDock chrome.
 
-Repo icons are resolved in order: `assets/icon.{png,svg}`, `assets/logo.{png,svg}`, `app-icon.png`, `src-tauri/icons/icon.png`, `public/icon.png`, `docs/logo.png`, then root `icon`/`logo` png/svg, then a sibling `.desktop` `Icon=` (relative name or path under that directory; no icon-theme walk). Served only via existing `tool_icon` / `/api/icon` when the file is under the tool tree, png/svg/ico, not under `.git`/`.ssh`/similar, and ≤ 2 MiB. Missing or blocked icons use an accent-soft tile (`--accent-soft`) with the GitDock mark and a monogram.
+Repo icons are resolved in order: `assets/icon.{png,svg}`, `assets/logo.{png,svg}`, `app-icon.png`, `src-tauri/icons/icon.png`, `public/icon.png`, `docs/logo.png`, then root `icon`/`logo` png/svg, then a sibling `.desktop` `Icon=` (relative name or path under that directory; no icon-theme walk). Served only via existing `tool_icon` / `/api/icon` when the file is under the tool tree, png/svg/ico, not under `.git`/`.ssh`/similar, and ≤ 2 MiB. Missing or blocked icons used an accent-soft tile with a monogram (Phase 22); the current fallback is a language glyph, never letters (Phase 25).
 
 ## Run plan, nested probe, fallback icons (Phase 22)
 
-Scan stays read-only and offline. After a `.git` beacon, GitDock does a bounded nested probe (depth 3, 200 files, skip `.git` / `node_modules` / `target` / `.godot` / venv / vendor) so nested `project.godot` is found. `HostProfile` is PATH + Flatpak **directory** presence (no spawn). A deterministic `LaunchPlan` stores one argv plus `intent` / `caveat` (`gui-game`, `dev-server`, `cli`, `docs-only`, `inspect`). Missing Godot or a Cargo workspace without `default-run` leaves Launch empty; the UI Inspects (README) instead of a dead-end error. Icons never mount guessed `raw.githubusercontent.com` URLs: accent monogram first, local `tool_icon` only after decode. README prose skips HTML/badges/tables and unwraps `[text](url)`. UI motion is `transform`/`opacity` only, gated by `prefers-reduced-motion`.
+Scan stays read-only and offline. After a `.git` beacon, GitDock does a bounded nested probe (depth 3, 200 files, skip `.git` / `node_modules` / `target` / `.godot` / venv / vendor) so nested `project.godot` is found. `HostProfile` is PATH + Flatpak **directory** presence (no spawn). A deterministic `LaunchPlan` stores one argv plus `intent` / `caveat` (`gui-game`, `dev-server`, `cli`, `docs-only`, `inspect`). Missing Godot or a Cargo workspace without `default-run` leaves Launch empty; the UI Inspects (README) instead of a dead-end error. Icons never mount guessed `raw.githubusercontent.com` URLs: local `tool_icon` only after decode; missing icons use a language glyph (Phase 25), not a letter monogram. README prose skips HTML/badges/tables and unwraps `[text](url)`. UI motion is `transform`/`opacity` only, gated by `prefers-reduced-motion`.
 
 ## SQLite + React/shadcn (Phase 23)
 
@@ -95,6 +95,18 @@ The deterministic brain is unchanged: nested probe, `HostProfile`, single-argv `
 Persistence is `gitdock.sqlite` (WAL, `foreign_keys=ON`, versioned `schema_migrations`). Tables: `tools` (full JSON record + query columns), `run_plans`, `citations`, `overrides`, `forgotten`, `scan_history`, `meta`. Writes use a transaction and return `Result` — never swallowed. Tauri commands that hit the DB are `async` and run `spawn_blocking`. `GITDOCK_DATA_DIR` is set from Tauri `app_data_dir()` at setup; CLI still uses XDG/`LOCALAPPDATA`.
 
 The desktop UI is React 18 + Vite + Tailwind + shadcn-style primitives (`src/`, tokens `#F5F4F0` / `#14110e`). Icons stay fallback-first with an off-DOM decode gate. Motion is `transform`/`opacity` with a global `prefers-reduced-motion` kill-switch. IPC command names are unchanged (`src/lib/ipc.ts`). `gitdock serve` still embeds the previous vanilla page from `legacy/` as a no-build HTTP fallback.
+
+## Discover Install is git clone (Phase 24)
+
+Discover **Install** runs the OS `git clone` of `https://github.com/owner/repo.git` into Settings / `~/Downloads` / `$HOME` (`AppConfig.download_dir`). Progress is clone output, not a release-asset byte bar. After a successful clone the checkout is indexed like any other GitHub origin. JSON catalogs are not launchable tools. Fork on a card opens `https://github.com/owner/repo/fork` in the browser — it does not create a fork, PR, or local remote inside GitDock.
+
+## Card face and grid actions (Phase 25)
+
+The 64px card face is **tool logo first, then language glyph**. Glyphs are line marks for rust / python / node / go / godot / shell / appimage / git — never letter logos. The owner avatar is only a tiny chip, never the card face. Home cards show **Start + Fork**; Discover cards show **Clone + Fork** plus language / stars / forks. Clicking the card still slides the detail pane.
+
+## Skins (Phase 26)
+
+`AppConfig.skin` is one of `paper` (default), `forge`, `garden`, `night`. Skins change radius, type, density, and chrome — not only accent hue. The UI sets `data-skin` on `<html>`. The choice is stored in `config.json` and `localStorage` (`gitdock.skin`). Unknown values normalize to `paper`. Night also switches theme to dark. Accent swatches remain under Appearance. GitDock does not ship a mock PRs / Issues / Actions dashboard as a theme.
 
 ## Identity
 

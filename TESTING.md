@@ -24,6 +24,7 @@ Covered automatically:
 - Discover filename sanitization rejects `..` and path separators
 - OS/arch asset scoring prefers AppImage (Linux), dmg (macOS), msi/exe (Windows)
 - Accent names persist in `AppConfig` JSON (`terracotta` default; unknown → terracotta)
+- Skin names persist in `AppConfig` JSON (`paper` default; `forge` / `garden` / `night`; unknown → paper)
 - Downloaded tools tagged `downloaded` survive a later scan if the file still exists
 - Archive listings reject zip-slip, absolute paths, drive letters, and symlink/hardlink entries
 - `AppConfig::export_public()` omits `github_token`; Debug redacts it
@@ -38,7 +39,7 @@ Covered automatically:
 - Home scan skips `Pictures` and finds a clone under `Documents/GitHub`; `.local/share` is not fully walked when only `.local/bin` is allowed
 - GitHub-only scan indexes a `github.com` `.git` origin, skips GitLab origins and bare AppImages; extras flags bring those back
 - Home scan indexes `~/GitDock` from a Cargo.toml GitHub URL and `~/acme/cli` via a nested `.git` origin, without walking `Pictures`
-- Desktop UI is version 0.2.0 (React + Vite + Tailwind + shadcn/ui): cards use a fallback-first monogram (local `tool_icon` only after decode) and never GitHub profile photos or guessed `raw.githubusercontent.com` URLs; click opens an animated Launch/Return panel (no X); Launch refuses README/random `.py`; empty Launch Inspects with a caveat; Discover Search queries GitHub and shows name + stars; click a hit for Install + Return
+- Desktop UI is version 0.2.0 (React + Vite + Tailwind + shadcn/ui): cards use a tool logo, then a language glyph (never letter logos, never a GitHub profile photo as the 64px face, never guessed `raw.githubusercontent.com` URLs); click slides the grid left for the detail pane (no X); Home cards show Start + Fork; Launch refuses README/random `.py`; empty Launch Inspects with a caveat; Discover Search queries GitHub and shows language + stars + forks; Install on a hit runs `git clone` into Downloads (or home, or Settings) and does not auto-launch
 - Index persists to `gitdock.sqlite` (WAL, versioned migrations) under the app data dir; tools, run plans, citations, trust/favorites, and scan history round-trip; legacy `index.json` is imported once
 - Nested `game/project.godot` is indexed as `gui-game`; missing Godot binary leaves Launch empty with “install Godot”; root `project.godot` launches `godot --path .` when the engine is on PATH
 - Cargo workspace without `default-run` Inspects; `package.json` `scripts.dev` is a `dev-server`; `pyproject.toml` `[project.scripts]` uses `uv run`; docs-only repos keep a `docs-only` badge
@@ -61,9 +62,9 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] `npm run tauri dev` opens a native window (not a browser tab)
 - [ ] First scan finishes without hanging on a realistic home directory
 - [ ] `~/.local/bin` tools appear; `~/.cache` does not
-- [ ] Detected tools appear as icon cards with name and kind
+- [ ] Detected tools appear as cards: tool logo first, language glyph if no logo — never letter marks; owner photo only as a tiny chip
 - [ ] Search (`/` then type) filters the grid
-- [ ] Click opens the detail panel; double-click / Launch starts the tool
+- [ ] Click opens the detail panel; Home cards show Start + Fork; double-click / Start launches when a plan exists
 - [ ] CLI tool opens in a terminal emulator (`wt` on Windows, Terminal.app on macOS)
 - [ ] GUI tool starts without a terminal
 - [ ] AppImage starts, or a FUSE error is shown if FUSE is missing (Linux)
@@ -71,6 +72,7 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Create desktop icon writes a valid `.desktop` / `.app` / `.lnk` and launches
 - [ ] Favorite, Forget, Open folder, Open README, Open GitHub from the context menu
 - [ ] Light / dark theme toggle persists across restart (config + localStorage); first run follows OS `prefers-color-scheme`
+- [ ] Appearance skins Paper / Forge / Garden / Night persist; they change radius, type, and density, not only accent hue; Night switches to dark
 - [ ] First open shows cached tools or starts a scan — not a blank “Ready” grid
 - [ ] Rescan updates the grid and status chip
 - [ ] Empty All lists scanned folders plus Configure roots / Rescan
@@ -88,9 +90,11 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Light and dark themes cover palette, toasts, context menu, empty state, and detail
 - [ ] Toast appears for scan complete, favorites, and desktop icon
 - [ ] Discover is in the sidebar; opening it does not call GitHub until Search
-- [ ] Search lists name, owner, description, stars, latest tag, download count, license
-- [ ] Release assets highlight the host OS/arch; Download never auto-launches
-- [ ] Downloaded files land in the managed folder with sanitized names and show as untrusted
+- [ ] Search lists name, owner, description, language, stars, forks
+- [ ] Discover cards show Clone + Fork; Fork opens github.com/owner/repo/fork in the browser (no in-app PR UI)
+- [ ] Install / Clone runs `git clone https://github.com/owner/repo.git` into Downloads (or home, or the folder in Settings) and never auto-launches
+- [ ] After clone, the checkout is indexed like any other GitHub origin
+- [ ] JSON catalogs are not installed as launchable tools
 - [ ] Rate-limit copy appears in the Discover banner; retry works after cancel
 - [ ] Accent swatches (terracotta / ocean / forest / amber / violet / slate / system) persist across restart
 - [ ] Primary buttons stay readable in light and dark for every accent
@@ -102,9 +106,9 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] `gitdock serve --bind 0.0.0.0:4781` is refused; `127.0.0.1:4781` works
 - [ ] Config backup/`export_public` JSON has no token
 - [ ] Two clones of the same origin show `N clones`; a README that only mentions the repo does not
-- [ ] Tag `v0.1.0` release workflow builds Linux deb/rpm/pacman/AppImage, macOS app/dmg, Windows msi/nsis
+- [ ] Tag `v0.2.0` release workflow builds Linux deb/rpm/pacman/AppImage, macOS app/dmg, Windows msi/nsis
 - [ ] All view is GitHub-only by default; Local / Settings “Show non-GitHub local tools” reveals the rest without a new IPC command
-- [ ] Repo with `assets/icon.png` shows that image after a short shimmer; repo with no icon shows accent-soft mark + monogram and never a broken `[?]` image
+- [ ] Repo with `assets/icon.png` shows that image after a short shimmer; repo with no icon shows a language glyph (never letters) and never a broken `[?]` image
 - [ ] Icon endpoint refuses paths outside the tool tree and secret dotdirs
 - [ ] Nested Godot (`game/project.godot`) Launch is Inspect + “install Godot” unless `godot`/`godot4` is on PATH
 - [ ] Docs-only GitHub clones stay in All with a docs-only badge; Launch opens the README
