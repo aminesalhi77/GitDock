@@ -256,6 +256,16 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
             state.cancel_download();
             json_ok(json!({"ok": true}))
         }
+        ("GET", "/api/discover/icon") => {
+            let Some(owner) = query_param(query, "owner") else {
+                return json_err(400, "missing owner");
+            };
+            let url = query_param(query, "url").unwrap_or_default();
+            match state.discover_icon(&owner, &url) {
+                Ok((bytes, ctype)) => (200, ctype, bytes),
+                Err(e) => json_err(404, e.message()),
+            }
+        }
         ("GET", "/api/icon") => {
             let Some(id) = query_param(query, "id") else {
                 return json_err(400, "missing id");
@@ -447,6 +457,7 @@ mod tests {
         "open_github_page",
         "tool_icon",
         "discover_search",
+        "discover_icon",
         "discover_assets",
         "start_download",
         "download_progress",
@@ -472,6 +483,7 @@ mod tests {
         "/api/open-github-page",
         "/api/icon",
         "/api/discover",
+        "/api/discover/icon",
         "/api/discover/assets",
         "/api/discover/download",
         "/api/discover/progress",

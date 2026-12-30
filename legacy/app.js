@@ -237,6 +237,8 @@ async function httpInvoke(cmd, args) {
       return json("/api/launch-opts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id, working_dir: args.working_dir, env_vars: args.env_vars }) });
     case "tool_icon":
       return `/api/icon?id=${encodeURIComponent(args.id)}`;
+    case "discover_icon":
+      return `/api/discover/icon?owner=${encodeURIComponent(args.owner || "")}&url=${encodeURIComponent(args.url || "")}`;
     case "discover_search":
       return json(`/api/discover?q=${encodeURIComponent(args.q || "")}&category=${encodeURIComponent(args.category || "all")}`);
     case "discover_assets":

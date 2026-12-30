@@ -17,7 +17,7 @@ use crate::discover::{
 };
 use crate::scan::{scan, ScanOptions};
 use crate::error::{Error, Result};
-use crate::github::fetch_repo_meta;
+use crate::github::{fetch_avatar, fetch_repo_meta};
 use crate::index::ToolIndex;
 use crate::store::{ScanRecord, Store};
 use crate::time::now_iso8601;
@@ -28,6 +28,7 @@ use crate::time::now_unix;
 use crate::tool::{mark_duplicates, LaunchMode, Tool, ToolKind};
 
 const DISCOVER_CACHE_SECS: u64 = 180;
+const AVATAR_CACHE_SECS: u64 = 3600;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanStatus {
@@ -85,6 +86,7 @@ pub struct AppState {
     scanning: Mutex<bool>,
     search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
     release_cache: Mutex<HashMap<String, CacheEntry<DiscoverRelease>>>,
+    avatar_cache: Mutex<HashMap<String, CacheEntry<(Vec<u8>, &'static str)>>>,
     download: Mutex<DownloadProgress>,
     download_busy: Mutex<bool>,
     download_cancel: Mutex<Arc<AtomicBool>>,
@@ -148,6 +150,7 @@ impl AppState {
             scanning: Mutex::new(false),
             search_cache: Mutex::new(HashMap::new()),
             release_cache: Mutex::new(HashMap::new()),
+            avatar_cache: Mutex::new(HashMap::new()),
             download: Mutex::new(DownloadProgress::default()),
             download_busy: Mutex::new(false),
             download_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
@@ -520,6 +523,30 @@ impl AppState {
             },
         );
         Ok(repos)
+    }
+
+    pub fn discover_icon(&self, owner: &str, url: &str) -> Result<(Vec<u8>, &'static str)> {
+        if !crate::git::valid_github_component(owner) {
+            return Err(Error::new("invalid owner"));
+        }
+        let key = owner.to_ascii_lowercase();
+        {
+            let cache = self.avatar_cache.lock().unwrap();
+            if let Some(hit) = cache.get(&key) {
+                if now_unix().saturating_sub(hit.at) < AVATAR_CACHE_SECS {
+                    return Ok(hit.value.clone());
+                }
+            }
+        }
+        let got = fetch_avatar(url)?;
+        self.avatar_cache.lock().unwrap().insert(
+            key,
+            CacheEntry {
+                at: now_unix(),
+                value: got.clone(),
+            },
+        );
+        Ok(got)
     }
 
     pub fn discover_assets(&self, owner: &str, repo: &str) -> Result<DiscoverRelease> {

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::git::{parse_github_remote, read_origin_from_git_dir, valid_github_component};
-use crate::github::github_get;
+use crate::github::{github_get, is_avatar_url};
 use crate::hash::stable_id;
 use crate::paths::{default_download_dir, is_under};
 use crate::time::now_iso8601;
@@ -30,6 +30,9 @@ pub struct DiscoverRepo {
     pub html_url: String,
     pub latest_tag: Option<String>,
     pub latest_downloads: u64,
+    /// GitHub owner/org avatar. Fetched via `discover_icon`, never loaded in the webview.
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +95,13 @@ struct SearchItem {
     language: Option<String>,
     html_url: Option<String>,
     license: Option<LicenseField>,
+    owner: Option<SearchOwner>,
+}
+
+#[derive(Deserialize)]
+struct SearchOwner {
+    #[serde(default)]
+    avatar_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -352,7 +362,11 @@ pub fn search_repos(query: &str, category: &str, token: Option<&str>) -> Result<
     let encoded = url_encode(&format!("{q}{extra}"));
     let url = format!("https://api.github.com/search/repositories?q={encoded}&sort=stars&per_page=12");
     let body = github_get(&url, token)?;
-    let parsed: SearchResponse = serde_json::from_str(&body)?;
+    repos_from_search_json(&body)
+}
+
+fn repos_from_search_json(body: &str) -> Result<Vec<DiscoverRepo>> {
+    let parsed: SearchResponse = serde_json::from_str(body)?;
     if parsed
         .message
         .as_deref()
@@ -369,6 +383,10 @@ pub fn search_repos(query: &str, category: &str, token: Option<&str>) -> Result<
         if !valid_github_component(&owner) || !valid_github_component(&repo) {
             continue;
         }
+        let avatar_url = item
+            .owner
+            .and_then(|o| o.avatar_url)
+            .filter(|u| is_avatar_url(u));
         out.push(DiscoverRepo {
             owner: owner.clone(),
             repo: repo.clone(),
@@ -385,6 +403,7 @@ pub fn search_repos(query: &str, category: &str, token: Option<&str>) -> Result<
                 .unwrap_or_else(|| format!("https://github.com/{owner}/{repo}")),
             latest_tag: None,
             latest_downloads: 0,
+            avatar_url,
         });
     }
     Ok(out)
@@ -1419,5 +1438,26 @@ mod tests {
         assert!(!allowed_download_url("https://api.github.com/repos/acme/tool"));
         assert!(!allowed_download_url("https://evil.example/a"));
         assert!(!allowed_download_url("http://github.com/acme/a"));
+    }
+
+    #[test]
+    fn search_json_keeps_avatar_and_long_description() {
+        let body = r#"{"items":[{"full_name":"nmap/nmap","description":"Nmap - the Network Mapper. A long description that the UI will clamp to two lines.","stargazers_count":14400,"forks_count":3100,"language":"C","html_url":"https://github.com/nmap/nmap","owner":{"avatar_url":"https://avatars.githubusercontent.com/u/1101227?v=4"}}]}"#;
+        let rows = repos_from_search_json(body).unwrap();
+        assert_eq!(rows[0].owner, "nmap");
+        assert_eq!(rows[0].repo, "nmap");
+        assert_eq!(
+            rows[0].avatar_url.as_deref(),
+            Some("https://avatars.githubusercontent.com/u/1101227?v=4")
+        );
+        assert!(rows[0].description.as_ref().unwrap().len() > 40);
+    }
+
+    #[test]
+    fn search_json_drops_non_avatar_urls() {
+        let body = r#"{"items":[{"full_name":"acme/tool","owner":{"avatar_url":"https://evil.example/x.png"}}]}"#;
+        let rows = repos_from_search_json(body).unwrap();
+        assert_eq!(rows[0].repo, "tool");
+        assert!(rows[0].avatar_url.is_none());
     }
 }

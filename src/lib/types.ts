@@ -84,6 +84,7 @@ export type DiscoverRepo = {
   license?: string | null;
   latest_tag?: string | null;
   html_url?: string;
+  avatar_url?: string | null;
 };
 
 export type DiscoverRelease = {

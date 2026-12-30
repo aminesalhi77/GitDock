@@ -41,64 +41,73 @@ export function ToolIcon({
   tool,
   size,
   kind,
+  avatarUrl,
+  avatarOwner,
 }: {
   tool: Pick<Tool, "id" | "name" | "icon_path"> & { runtime?: string | null };
   size?: string;
   kind?: string | null;
+  avatarUrl?: string | null;
+  avatarOwner?: string | null;
 }) {
   const [src, setSrc] = useState<string | null>(null);
-  const [loading, setLoading] = useState(!!(tool.icon_path && tool.id));
+  const local = !!(tool.icon_path && tool.id);
+  const remote = !!(!local && avatarOwner && avatarUrl);
+  const [loading, setLoading] = useState(local || remote);
   const [well, setWell] = useState(false);
+  const [avatar, setAvatar] = useState(false);
   const mark = kind || tool.runtime || tool.name;
 
   useEffect(() => {
     let alive = true;
-    if (!(tool.icon_path && tool.id)) {
-      setSrc(null);
+    setSrc(null);
+    setWell(false);
+    setAvatar(false);
+    if (!(tool.icon_path && tool.id) && !(avatarOwner && avatarUrl)) {
       setLoading(false);
-      setWell(false);
       return;
     }
     setLoading(true);
-    setSrc(null);
-    setWell(false);
     const timer = window.setTimeout(() => {
       if (alive) setLoading(false);
     }, 4000);
-    ipc
-      .toolIcon(tool.id)
-      .then((u) => {
-        if (!alive || !u) {
-          setLoading(false);
-          return;
-        }
-        const img = new Image();
-        img.onload = () => {
-          if (!alive) return;
-          window.clearTimeout(timer);
-          setWell(needsLightWell(img));
-          setSrc(u);
-          setLoading(false);
-        };
-        img.onerror = () => {
-          if (!alive) return;
-          window.clearTimeout(timer);
-          setLoading(false);
-        };
-        img.src = u;
-      })
-      .catch(() => {
-        if (alive) setLoading(false);
-      });
+    const load = (u: string, isAvatar: boolean) => {
+      if (!alive || !u) {
+        setLoading(false);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        if (!alive) return;
+        window.clearTimeout(timer);
+        setWell(needsLightWell(img));
+        setAvatar(isAvatar);
+        setSrc(u);
+        setLoading(false);
+      };
+      img.onerror = () => {
+        if (!alive) return;
+        window.clearTimeout(timer);
+        setLoading(false);
+      };
+      img.src = u;
+    };
+    const job =
+      tool.icon_path && tool.id
+        ? ipc.toolIcon(tool.id).then((u) => load(u, false))
+        : ipc.discoverIcon(avatarOwner || "", avatarUrl || "").then((u) => load(u, true));
+    job.catch(() => {
+      if (alive) setLoading(false);
+    });
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [tool.id, tool.icon_path]);
+  }, [tool.id, tool.icon_path, avatarOwner, avatarUrl]);
 
   return (
     <div
-      className={`card-icon fallback ${loading ? "is-icon-loading" : ""} ${src ? "has-logo" : ""} ${well ? "has-well" : ""}`}
+      className={`card-icon fallback ${loading ? "is-icon-loading" : ""} ${src ? "has-logo" : ""} ${well ? "has-well" : ""} ${avatar ? "has-avatar" : ""}`}
       style={size ? { width: size, height: size } : undefined}
       title={src ? undefined : String(kind || tool.runtime || "")}
     >
