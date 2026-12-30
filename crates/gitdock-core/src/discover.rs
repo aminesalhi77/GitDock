@@ -1125,7 +1125,7 @@ pub fn clone_destination(parent: &Path, repo: &str) -> Result<PathBuf> {
 /// Parse `git clone --progress` stderr (`Receiving objects: 45% (45/100)`).
 pub fn parse_git_progress(text: &str) -> Option<(u64, u64)> {
     let mut best = None;
-    for raw in text.split(|c| c == '\r' || c == '\n') {
+    for raw in text.split(['\r', '\n']) {
         let line = raw.trim();
         if !line.contains("Receiving objects:") && !line.contains("Resolving deltas:") {
             continue;

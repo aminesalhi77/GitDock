@@ -84,6 +84,9 @@ impl Default for ScanStatus {
     }
 }
 
+/// Cached avatar bytes plus their content type.
+type AvatarCache = Mutex<HashMap<String, CacheEntry<(Vec<u8>, &'static str)>>>;
+
 struct CacheEntry<T> {
     at: u64,
     value: T,
@@ -97,7 +100,7 @@ pub struct AppState {
     scanning: Mutex<bool>,
     search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
     release_cache: Mutex<HashMap<String, CacheEntry<DiscoverRelease>>>,
-    avatar_cache: Mutex<HashMap<String, CacheEntry<(Vec<u8>, &'static str)>>>,
+    avatar_cache: AvatarCache,
     download: Mutex<DownloadProgress>,
     download_busy: Mutex<bool>,
     download_cancel: Mutex<Arc<AtomicBool>>,
@@ -1005,8 +1008,10 @@ mod tests {
         let payload: Box<dyn Any + Send> = Box::new("boom");
         let msg = panic_message(payload.as_ref());
         assert_eq!(msg, "scan panicked: boom");
-        let mut s = ScanStatus::default();
-        s.last_error = Some(msg);
+        let s = ScanStatus {
+            last_error: Some(msg),
+            ..Default::default()
+        };
         assert_eq!(s.last_error.as_deref(), Some("scan panicked: boom"));
     }
 }
