@@ -25,10 +25,9 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
     }
 
     // Empty command, missing runtime, or Inspect/docs plans never exec.
-    // Open README/GitHub and return structured diagnostics instead of
-    // the old "no runnable command for this repo" dead-end.
+    // Start must not silently open the README — that is its own action.
     if should_inspect(tool) {
-        return inspect_fallback(tool);
+        return Err(Error::new(inspect_message(tool)));
     }
     if is_docs_launch(&tool.launch_command) {
         return Err(Error::new(
@@ -109,13 +108,6 @@ fn inspect_message(tool: &Tool) -> String {
     }
     parts.push("Open the README or install the required runtime.".into());
     parts.join(" ")
-}
-
-fn inspect_fallback(tool: &Tool) -> Result<LaunchOutcome> {
-    match open_readme_or_github(tool) {
-        Ok(outcome) => Ok(outcome),
-        Err(_) => Err(Error::new(inspect_message(tool))),
-    }
 }
 
 fn is_random_python_launch(tool: &Tool) -> bool {

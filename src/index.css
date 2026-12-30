@@ -19,7 +19,7 @@
   --danger: #a32d2d;
   --ok: #2f6f4e;
   --overlay: rgba(28, 25, 23, 0.45);
-  --ease: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --ease: 480ms cubic-bezier(0.22, 1, 0.36, 1);
   --sidebar-w: 240px;
   --detail-w: 340px;
   --top: 56px;
@@ -119,11 +119,27 @@ html, body, #root {
   50% { opacity: 0.35; }
 }
 .rise-in {
-  animation: rise-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: calc(var(--stagger, 0) * 16ms);
+  animation: rise-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 28ms);
 }
-.toast-in { animation: toast-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.toast-out { animation: toast-out 150ms cubic-bezier(0.4, 0, 1, 1) both; }
+.toast-in { animation: toast-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.toast-out { animation: toast-out 280ms cubic-bezier(0.4, 0, 1, 1) both; }
+.detail-slide {
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1), opacity 480ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dl-bar {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--hover);
+  overflow: hidden;
+}
+.dl-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
 .dot-pulse { animation: pulse 1.2s ease-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {

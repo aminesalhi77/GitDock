@@ -757,6 +757,7 @@ pub fn download_asset(
     checksum_listed: bool,
     extract: bool,
     cancel: &AtomicBool,
+    expected_total: u64,
     mut on_progress: impl FnMut(&DownloadProgress),
 ) -> Result<PathBuf> {
     let safe = sanitize_filename(filename);
@@ -777,7 +778,7 @@ pub fn download_asset(
     on_progress(&DownloadProgress {
         status: "downloading".into(),
         bytes: 0,
-        total: 0,
+        total: expected_total,
         message: format!("Downloading {safe}"),
         path: Some(path_s.clone()),
         checksum: checksum_state.into(),
@@ -786,7 +787,7 @@ pub fn download_asset(
         on_progress(&DownloadProgress {
             status: "downloading".into(),
             bytes,
-            total: 0,
+            total: expected_total.max(bytes),
             message: format!("Downloading {safe}"),
             path: Some(path_s.clone()),
             checksum: checksum_state.into(),
@@ -853,10 +854,11 @@ pub fn download_asset(
     };
     // Not "done": the caller still has to insert the tool into the index.
     // Emitting done here made the UI stop polling before the download was indexed.
+    let size = final_path.metadata().map(|m| m.len()).unwrap_or(expected_total);
     on_progress(&DownloadProgress {
         status: "indexing".into(),
-        bytes: 0,
-        total: 0,
+        bytes: size,
+        total: expected_total.max(size),
         message: "Indexing as untrusted".into(),
         path: Some(final_path.to_string_lossy().into_owned()),
         checksum: checksum_state.into(),

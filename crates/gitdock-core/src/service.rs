@@ -597,6 +597,15 @@ impl AppState {
             let checksum = checksum_url
                 .as_ref()
                 .and_then(|u| fetch_checksum_hex(u, &filename, token.as_deref()));
+            let expected_total = listed
+                .as_ref()
+                .and_then(|rel| {
+                    rel.assets
+                        .iter()
+                        .find(|a| a.name == filename)
+                        .map(|a| a.size)
+                })
+                .unwrap_or(0);
             let result = download_asset(
                 &url,
                 &filename,
@@ -606,6 +615,7 @@ impl AppState {
                 checksum_url.is_some(),
                 extract,
                 &cancel,
+                expected_total,
                 |p| {
                     *st.download.lock().unwrap() = p.clone();
                 },
