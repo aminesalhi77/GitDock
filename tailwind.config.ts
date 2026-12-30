@@ -21,7 +21,7 @@ export default {
         ok: "var(--ok)",
       },
       borderRadius: {
-        gd: "12px",
+        gd: "var(--radius)",
       },
       transitionTimingFunction: {
         gd: "cubic-bezier(0.22, 1, 0.36, 1)",

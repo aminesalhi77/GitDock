@@ -67,6 +67,7 @@ export type AppConfig = {
   include_local_apps: boolean;
   theme: string;
   accent: string;
+  skin?: string;
   watch: boolean;
   bind: string;
   download_dir?: string | null;
@@ -112,6 +113,13 @@ export type DownloadProgress = {
 };
 
 export const ACCENTS = ["terracotta", "ocean", "forest", "amber", "violet", "slate", "system"] as const;
+
+export const SKINS: { id: string; label: string; hint: string }[] = [
+  { id: "paper", label: "Paper", hint: "Cream, 12px, current GitDock" },
+  { id: "forge", label: "Forge", hint: "Dense HUD, mono labels, 8px" },
+  { id: "garden", label: "Garden", hint: "Soft, roomy, serif titles" },
+  { id: "night", label: "Night", hint: "Cinematic dark, orange edge" },
+];
 
 export const RUNTIME_LABEL: Record<string, string> = {
   rust: "Rust",

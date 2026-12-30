@@ -28,6 +28,9 @@ pub struct AppConfig {
     pub theme: String,
     #[serde(default = "default_accent")]
     pub accent: String,
+    /// Geometry skin: paper (default), forge, garden, night.
+    #[serde(default = "default_skin")]
+    pub skin: String,
     #[serde(default)]
     pub watch: bool,
     #[serde(default = "default_bind")]
@@ -51,6 +54,10 @@ fn default_accent() -> String {
     "terracotta".into()
 }
 
+fn default_skin() -> String {
+    "paper".into()
+}
+
 pub const ACCENT_PRESETS: &[&str] = &[
     "terracotta",
     "ocean",
@@ -70,6 +77,17 @@ pub fn normalize_accent(raw: &str) -> String {
     }
 }
 
+pub const SKIN_PRESETS: &[&str] = &["paper", "forge", "garden", "night"];
+
+pub fn normalize_skin(raw: &str) -> String {
+    let s = raw.trim().to_ascii_lowercase();
+    if SKIN_PRESETS.contains(&s.as_str()) {
+        s
+    } else {
+        "paper".into()
+    }
+}
+
 fn default_bind() -> String {
     "127.0.0.1:4781".into()
 }
@@ -85,6 +103,7 @@ impl Default for AppConfig {
             include_local_apps: false,
             theme: default_theme(),
             accent: default_accent(),
+            skin: default_skin(),
             watch: false,
             bind: default_bind(),
             download_dir: None,
@@ -159,6 +178,7 @@ impl fmt::Debug for AppConfig {
             .field("include_local_apps", &self.include_local_apps)
             .field("theme", &self.theme)
             .field("accent", &self.accent)
+            .field("skin", &self.skin)
             .field("watch", &self.watch)
             .field("bind", &self.bind)
             .field("download_dir", &self.download_dir)
@@ -200,6 +220,14 @@ mod tests {
         assert_eq!(normalize_accent("nope"), "terracotta");
         assert_eq!(normalize_accent("system"), "system");
         assert!(json.contains("\"accent\":\"violet\""));
+    }
+
+    #[test]
+    fn skin_defaults_paper() {
+        let cfg: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.skin, "paper");
+        assert_eq!(normalize_skin("Forge"), "forge");
+        assert_eq!(normalize_skin("nope"), "paper");
     }
 
     #[test]

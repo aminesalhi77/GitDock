@@ -30,8 +30,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
 import { actionPreview, cleanDesc, compactNumber, downloadPercent, formatBytes, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
-import { applyAccent, applyTheme, cycleTheme, persistView, readAccent, readTheme, readView } from "@/lib/theme";
-import { ACCENTS, RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
+import { applyAccent, applySkin, applyTheme, cycleTheme, persistView, readAccent, readSkin, readTheme, readView } from "@/lib/theme";
+import { ACCENTS, RUNTIME_LABEL, SKINS, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const BUILD = "0.2.0";
@@ -66,6 +66,7 @@ function emptyConfig(): AppConfig {
     include_local_apps: false,
     theme: "system",
     accent: "terracotta",
+    skin: "paper",
     watch: false,
     bind: "127.0.0.1:4781",
     github_token: "",
@@ -84,6 +85,7 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(emptyConfig());
   const [theme, setTheme] = useState(readTheme());
   const [accent, setAccent] = useState(readAccent());
+  const [skin, setSkin] = useState(readSkin());
   const [error, setError] = useState("");
   const [toasts, setToasts] = useState<{ id: number; text: string; out?: boolean }[]>([]);
   const [pending, setPending] = useState<Tool | null>(null);
@@ -153,6 +155,9 @@ export default function App() {
   useEffect(() => {
     applyAccent(accent);
   }, [accent]);
+  useEffect(() => {
+    applySkin(skin);
+  }, [skin]);
 
   useEffect(() => {
     (async () => {
@@ -161,6 +166,7 @@ export default function App() {
         setConfig(cfg);
         if (cfg.theme) setTheme(cfg.theme);
         if (cfg.accent) setAccent(cfg.accent);
+        if (cfg.skin) setSkin(cfg.skin);
       } catch (e) {
         showError((e as Error).message);
       }
@@ -296,7 +302,7 @@ export default function App() {
 
   async function saveSettings() {
     try {
-      const next = { ...config, theme, accent };
+      const next = { ...config, theme, accent, skin };
       await ipc.saveConfig(next);
       toast("Saved");
       setPane("grid");
@@ -545,7 +551,7 @@ export default function App() {
                         key={tool.id}
                         style={{ ["--stagger" as string]: i }}
                         title="Click for details · double-click to launch"
-                        className={cn("card-lift rise-in flex min-h-[196px] cursor-pointer flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4", selected?.id === tool.id && "is-selected")}
+                        className={cn("card-lift skin-card rise-in flex cursor-pointer flex-col gap-2.5 border border-[var(--border)] bg-[var(--card)]", selected?.id === tool.id && "is-selected")}
                         onClick={() => setSelected(tool)}
                         onDoubleClick={() => tryLaunch(tool)}
                         onContextMenu={(e) => {
@@ -674,7 +680,7 @@ export default function App() {
                       key={`${repo.owner}/${repo.repo}`}
                       style={{ ["--stagger" as string]: i }}
                       className={cn(
-                        "card-lift rise-in cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4",
+                        "card-lift skin-card rise-in cursor-pointer border border-[var(--border)] bg-[var(--card)]",
                         selectedDiscover?.owner === repo.owner && selectedDiscover?.repo === repo.repo && "is-selected",
                       )}
                       onClick={() => setSelectedDiscover(repo)}
@@ -734,6 +740,31 @@ export default function App() {
               </section>
               <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 2 }}>
                 <h4 className="mb-2 text-sm font-semibold">Appearance</h4>
+                <p className="mb-2 text-xs text-[var(--muted)]">Skin changes radius, type, and density — not only the accent hue.</p>
+                <div className="mb-4 grid grid-cols-2 gap-2">
+                  {SKINS.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={cn(
+                        "rounded-gd border px-3 py-2 text-left text-sm transition-colors",
+                        skin === s.id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--border)] hover:bg-[var(--hover)]",
+                      )}
+                      onClick={() => {
+                        setSkin(s.id);
+                        setConfig((c) => ({ ...c, skin: s.id }));
+                        if (s.id === "night") {
+                          setTheme("dark");
+                          setConfig((c) => ({ ...c, skin: s.id, theme: "dark" }));
+                        }
+                      }}
+                    >
+                      <div className="font-medium">{s.label}</div>
+                      <div className="text-[11px] text-[var(--muted)]">{s.hint}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="mb-2 text-xs text-[var(--muted)]">Accent</div>
                 <div className="flex flex-wrap gap-2">
                   {ACCENTS.map((a) => (
                     <button

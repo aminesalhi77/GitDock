@@ -1,5 +1,6 @@
 const THEME_KEY = "gitdock.theme";
 const ACCENT_KEY = "gitdock.accent";
+const SKIN_KEY = "gitdock.skin";
 const VIEW_KEY = "gitdock.view";
 
 export function readTheme(): string {
@@ -15,6 +16,14 @@ export function readAccent(): string {
     return localStorage.getItem(ACCENT_KEY) || "terracotta";
   } catch {
     return "terracotta";
+  }
+}
+
+export function readSkin(): string {
+  try {
+    return localStorage.getItem(SKIN_KEY) || "paper";
+  } catch {
+    return "paper";
   }
 }
 
@@ -43,6 +52,16 @@ export function applyAccent(accent: string) {
   document.documentElement.setAttribute("data-accent", accent || "terracotta");
   try {
     localStorage.setItem(ACCENT_KEY, accent || "terracotta");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function applySkin(skin: string) {
+  const s = skin || "paper";
+  document.documentElement.setAttribute("data-skin", s);
+  try {
+    localStorage.setItem(SKIN_KEY, s);
   } catch {
     /* ignore */
   }
