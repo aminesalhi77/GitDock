@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn home_dir() -> Option<PathBuf> {
@@ -87,14 +88,42 @@ pub fn default_scan_roots() -> Vec<PathBuf> {
     crate::platform::default_scan_roots()
 }
 
-pub fn default_download_dir() -> PathBuf {
-    if let Some(home) = home_dir() {
-        let apps = home.join("Applications");
-        if apps.is_dir() {
-            return apps.join("GitDock");
+/// OS user Downloads folder (`XDG_DOWNLOAD_DIR`, `~/Downloads`, `%USERPROFILE%\Downloads`).
+pub fn user_downloads_dir() -> Option<PathBuf> {
+    if let Some(p) = env::var_os("XDG_DOWNLOAD_DIR").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(p);
+        if path.is_dir() {
+            return Some(path);
         }
     }
-    gitdock_data_dir().join("downloads")
+    let home = home_dir()?;
+    let user_dirs = xdg_config_home().join("user-dirs.dirs");
+    if let Ok(text) = fs::read_to_string(&user_dirs) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("XDG_DOWNLOAD_DIR=") {
+                let raw = rest.trim().trim_matches('"');
+                let expanded = raw.replace("$HOME", &home.to_string_lossy());
+                let path = PathBuf::from(expanded);
+                if path.is_dir() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    let downloads = home.join("Downloads");
+    if downloads.is_dir() {
+        return Some(downloads);
+    }
+    None
+}
+
+/// Where `git clone` should land: Settings folder, else Downloads, else `$HOME`.
+pub fn default_download_dir() -> PathBuf {
+    if let Some(d) = user_downloads_dir() {
+        return d;
+    }
+    home_dir().unwrap_or_else(|| gitdock_data_dir().join("downloads"))
 }
 
 pub fn is_under(child: &Path, parent: &Path) -> bool {

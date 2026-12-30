@@ -1,14 +1,16 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::git::valid_github_component;
+use crate::git::{parse_github_remote, read_origin_from_git_dir, valid_github_component};
 use crate::github::github_get;
 use crate::hash::stable_id;
 use crate::paths::{default_download_dir, is_under};
@@ -1076,9 +1078,216 @@ pub fn ensure_download_dir(configured: Option<&PathBuf>) -> PathBuf {
         .unwrap_or_else(default_download_dir)
 }
 
+pub fn github_clone_url(owner: &str, repo: &str) -> Result<String> {
+    if !valid_github_component(owner) || !valid_github_component(repo) {
+        return Err(Error::new("invalid GitHub owner/repo"));
+    }
+    Ok(format!("https://github.com/{owner}/{repo}.git"))
+}
+
+pub fn clone_destination(parent: &Path, repo: &str) -> Result<PathBuf> {
+    if !valid_github_component(repo) {
+        return Err(Error::new("invalid GitHub repo"));
+    }
+    let dest = parent.join(repo);
+    if !is_under(&dest, parent) {
+        return Err(Error::new("refusing path outside download folder"));
+    }
+    Ok(dest)
+}
+
+/// Parse `git clone --progress` stderr (`Receiving objects: 45% (45/100)`).
+pub fn parse_git_progress(text: &str) -> Option<(u64, u64)> {
+    let mut best = None;
+    for raw in text.split(|c| c == '\r' || c == '\n') {
+        let line = raw.trim();
+        if !line.contains("Receiving objects:") && !line.contains("Resolving deltas:") {
+            continue;
+        }
+        let start = line.rfind('(')?;
+        let end = line.rfind(')')?;
+        if end <= start {
+            continue;
+        }
+        let inside = &line[start + 1..end];
+        let mut parts = inside.split('/');
+        let a = parts.next()?.replace(',', "");
+        let b = parts.next()?.replace(',', "");
+        let cur: u64 = a.trim().parse().ok()?;
+        let tot: u64 = b.trim().parse().ok()?;
+        if tot > 0 {
+            best = Some((cur, tot));
+        }
+    }
+    best
+}
+
+fn git_bin() -> Result<&'static str> {
+    if which("git").is_some() {
+        return Ok("git");
+    }
+    #[cfg(windows)]
+    {
+        if which("git.exe").is_some() {
+            return Ok("git.exe");
+        }
+    }
+    Err(Error::new(
+        "git is not installed. Install git to clone repositories.",
+    ))
+}
+
+/// `git clone https://github.com/owner/repo.git` into `dest_dir/repo`.
+pub fn clone_github_repo(
+    owner: &str,
+    repo: &str,
+    dest_dir: &Path,
+    token: Option<&str>,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(&DownloadProgress),
+) -> Result<PathBuf> {
+    let url = github_clone_url(owner, repo)?;
+    let dest = clone_destination(dest_dir, repo)?;
+    fs::create_dir_all(dest_dir)?;
+    if dest.exists() {
+        if let Some(origin) = read_origin_from_git_dir(&dest) {
+            if parse_github_remote(&origin) == Some((owner.to_string(), repo.to_string())) {
+                on_progress(&DownloadProgress {
+                    status: "indexing".into(),
+                    bytes: 0,
+                    total: 0,
+                    message: format!("Already cloned at {}", dest.display()),
+                    path: Some(dest.to_string_lossy().into_owned()),
+                    checksum: String::new(),
+                });
+                return Ok(dest);
+            }
+        }
+        return Err(Error::new(format!(
+            "{} already exists and is not this repository",
+            dest.display()
+        )));
+    }
+    let git = git_bin()?;
+    on_progress(&DownloadProgress {
+        status: "cloning".into(),
+        bytes: 0,
+        total: 0,
+        message: format!("git clone {url} {}", dest.display()),
+        path: Some(dest.to_string_lossy().into_owned()),
+        checksum: String::new(),
+    });
+    let mut cmd = Command::new(git);
+    if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg("-c")
+            .arg(format!("http.extraHeader=Authorization: Bearer {t}"));
+    }
+    cmd.args(["clone", "--progress", &url])
+        .arg(&dest)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Error::new(format!("git clone failed to start: {e}")))?;
+    let (tx, rx) = mpsc::channel::<String>();
+    if let Some(mut pipe) = child.stderr.take() {
+        thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+                    }
+                }
+            }
+        });
+    }
+    let mut log = String::new();
+    let dest_s = dest.to_string_lossy().into_owned();
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_dir_all(&dest);
+            return Err(Error::new("download cancelled"));
+        }
+        while let Ok(chunk) = rx.try_recv() {
+            log.push_str(&chunk);
+            if log.len() > 12_000 {
+                log = log[log.len() - 4_000..].to_string();
+            }
+            if let Some((bytes, total)) = parse_git_progress(&log) {
+                on_progress(&DownloadProgress {
+                    status: "cloning".into(),
+                    bytes,
+                    total,
+                    message: format!("Cloning {owner}/{repo}"),
+                    path: Some(dest_s.clone()),
+                    checksum: String::new(),
+                });
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let _ = fs::remove_dir_all(&dest);
+                    let err = log
+                        .lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("git clone failed");
+                    let msg = crate::error::redact_secret(err, token.unwrap_or(""));
+                    return Err(Error::new(format!("git clone failed: {msg}")));
+                }
+                break;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(200)),
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dest);
+                return Err(Error::new(e.to_string()));
+            }
+        }
+    }
+    if !dest.join(".git").exists() {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(Error::new("git clone produced no repository"));
+    }
+    on_progress(&DownloadProgress {
+        status: "indexing".into(),
+        bytes: 0,
+        total: 0,
+        message: format!("Cloned to {}", dest.display()),
+        path: Some(dest_s),
+        checksum: String::new(),
+    });
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clone_url_is_github_https() {
+        assert_eq!(
+            github_clone_url("burntsushi", "ripgrep").unwrap(),
+            "https://github.com/burntsushi/ripgrep.git"
+        );
+        assert!(github_clone_url("../etc", "passwd").is_err());
+        assert!(github_clone_url("ok", "has space").is_err());
+        let dest = clone_destination(Path::new("/tmp/dl"), "ripgrep").unwrap();
+        assert_eq!(dest, Path::new("/tmp/dl/ripgrep"));
+    }
+
+    #[test]
+    fn git_progress_parses_receiving_objects() {
+        let s = "Cloning into 'ripgrep'...\rReceiving objects:  45% (45/100), 1.20 MiB\rReceiving objects: 100% (100/100), done.\n";
+        assert_eq!(parse_git_progress(s), Some((100, 100)));
+        assert_eq!(parse_git_progress("hello"), None);
+    }
 
     #[test]
     fn url_encode_spaces_as_percent() {
