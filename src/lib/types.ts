@@ -95,6 +95,9 @@ export type DiscoverAsset = {
   size?: number;
   download_count?: number;
   content_type?: string;
+  recommended?: boolean;
+  score?: number;
+  is_checksum?: boolean;
 };
 
 export type DownloadProgress = {

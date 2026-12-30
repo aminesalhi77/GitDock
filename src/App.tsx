@@ -5,6 +5,7 @@ import {
   Copy,
   FileText,
   Folder,
+  GitFork,
   Github,
   Grid3x3,
   List as ListIcon,
@@ -27,7 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
-import { actionPreview, canLaunch, cleanDesc, planStatus, statusLabel } from "@/lib/text";
+import { actionPreview, canLaunch, cleanDesc, pickDiscoverAsset, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
 import { applyAccent, applyTheme, cycleTheme, persistView, readAccent, readTheme, readView } from "@/lib/theme";
 import { ACCENTS, RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -89,6 +90,7 @@ export default function App() {
   const [paletteQ, setPaletteQ] = useState("");
   const [discoverQ, setDiscoverQ] = useState("");
   const [discoverHits, setDiscoverHits] = useState<DiscoverRepo[]>([]);
+  const [selectedDiscover, setSelectedDiscover] = useState<DiscoverRepo | null>(null);
   const [discoverChip, setDiscoverChip] = useState("all");
   const [rateText, setRateText] = useState("");
   const [dl, setDl] = useState<DownloadProgress | null>(null);
@@ -199,6 +201,7 @@ export default function App() {
         setPalette(false);
         setMenu(null);
         setSelected(null);
+        setSelectedDiscover(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -295,7 +298,7 @@ export default function App() {
   async function installRepo(repo: DiscoverRepo) {
     try {
       const rel = await ipc.discoverAssets(repo.owner, repo.repo);
-      const asset = rel.assets?.[0];
+      const asset = pickDiscoverAsset(rel.assets);
       if (asset) {
         await ipc.startDownload({
           url: asset.url,
@@ -360,7 +363,7 @@ export default function App() {
                 onClick={() => {
                   setFilter(f.id);
                   setPane("grid");
-                  setSelected(null);
+                  setSelectedDiscover(null);
                 }}
               >
                 <Icon className="h-4 w-4" />
@@ -374,14 +377,14 @@ export default function App() {
           <button
             type="button"
             className={cn("flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm", pane === "discover" && "bg-[var(--accent-soft)]")}
-            onClick={() => setPane("discover")}
+            onClick={() => { setPane("discover"); setSelected(null); setSelectedDiscover(null); }}
           >
             <Compass className="h-4 w-4" /> Discover
           </button>
           <button
             type="button"
             className={cn("flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm", pane === "settings" && "bg-[var(--accent-soft)]")}
-            onClick={() => setPane("settings")}
+            onClick={() => { setPane("settings"); setSelected(null); setSelectedDiscover(null); }}
           >
             <SettingsIcon className="h-4 w-4" /> Settings
           </button>
@@ -463,8 +466,10 @@ export default function App() {
         ) : null}
 
         <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div className="flex h-full min-h-0">
+            <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
           {pane === "grid" && (
-            <div className="h-full overflow-auto p-4">
+            <div>
               {!tools.length ? (
                 <Empty status={status} scanning={scanning} githubOnly={config.github_only} onSettings={() => setPane("settings")} onRescan={rescan} />
               ) : view === "list" ? (
@@ -493,9 +498,6 @@ export default function App() {
                         <div className="truncate text-xs text-[var(--muted)]">{tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}</div>
                         <div className="truncate font-mono text-[11px] text-[var(--muted)]">{actionPreview(tool)}</div>
                       </div>
-                      <Button size="sm" onClick={(e) => { e.stopPropagation(); tryLaunch(tool); }}>
-                        {canLaunch(tool) ? "Launch" : "Inspect"}
-                      </Button>
                     </article>
                   ))}
                 </div>
@@ -568,7 +570,7 @@ export default function App() {
           )}
 
           {pane === "discover" && (
-            <div className="h-full overflow-auto p-4">
+            <div>
               <h2 className="text-2xl font-semibold tracking-tight">Discover</h2>
               <p className="mt-1 text-sm text-[var(--muted)]">
                 Search public GitHub repositories. Downloads are saved locally, indexed as untrusted, and never launched automatically. Scanning stays offline.
@@ -594,14 +596,21 @@ export default function App() {
               <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
                 {discoverHits.map((repo) => {
                   const blurb = cleanDesc(repo.description);
+                  const local = allTools.find((t) => t.github_owner === repo.owner && t.github_repo === repo.repo);
                   return (
-                    <article key={`${repo.owner}/${repo.repo}`} className="rise-in rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4">
-                      <ToolIcon tool={{ id: "", name: repo.repo, icon_path: null }} />
+                    <article
+                      key={`${repo.owner}/${repo.repo}`}
+                      className={cn(
+                        "rise-in cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform hover:-translate-y-[3px]",
+                        selectedDiscover?.owner === repo.owner && selectedDiscover?.repo === repo.repo && "border-[var(--accent)]",
+                      )}
+                      onClick={() => setSelectedDiscover(repo)}
+                    >
+                      <ToolIcon tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path } : { id: "", name: repo.repo, icon_path: null }} />
                       <div className="mt-2 font-medium">{repo.repo}</div>
                       <div className="text-xs text-[var(--muted)]">{repo.owner}/{repo.repo}</div>
                       {blurb ? <div className="mt-1 text-sm">{blurb}</div> : null}
                       <div className="mt-2 text-xs text-[var(--muted)]">{repo.stars ?? 0} stars</div>
-                      <Button className="mt-3 w-full" size="sm" onClick={() => installRepo(repo)}>Install</Button>
                     </article>
                   );
                 })}
@@ -610,7 +619,7 @@ export default function App() {
           )}
 
           {pane === "settings" && (
-            <div className="mx-auto h-full max-w-[640px] overflow-auto p-6">
+            <div className="mx-auto max-w-[640px] p-2">
               <h2 className="text-2xl font-semibold">Settings</h2>
               <p className="mb-4 text-sm text-[var(--muted)]">Scan, GitHub, and appearance. Nothing is uploaded. Scanning never executes files.</p>
               <section className="mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4">
@@ -656,45 +665,91 @@ export default function App() {
             </div>
           )}
 
-          <aside
-            className={cn(
-              "absolute bottom-0 right-0 top-0 z-10 w-[var(--detail-w)] overflow-auto border-l border-[var(--border)] bg-[var(--card)] p-4 transition-transform duration-200 ease-gd",
-              selected && pane === "grid" ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[110%] opacity-0",
-            )}
-          >
-            {selected ? (
-              <Detail
-                tool={selected}
-                onBack={() => setSelected(null)}
-                onLaunch={() => tryLaunch(selected)}
-                onPin={async () => {
-                  try {
-                    const p = await ipc.pinTool(selected.id);
-                    toast(`Pinned ${p}`);
-                  } catch (e) {
-                    showError((e as Error).message);
-                  }
-                }}
-                onFav={async () => {
-                  await ipc.setFavorite(selected.id);
-                  await loadTools();
-                }}
-                onTrust={async () => {
-                  await ipc.setTrusted(selected.id, !selected.trusted);
-                  await loadTools();
-                }}
-                onForget={async () => {
-                  await ipc.forgetTool(selected.id);
-                  setSelected(null);
-                  await loadTools();
-                }}
-                onFolder={() => ipc.openFolder(selected.id)}
-                onReadme={() => ipc.openReadme(selected.id)}
-                onGithub={() => ipc.openGithub(selected.id)}
-                onEditor={() => ipc.openEditor(selected.id)}
-              />
-            ) : null}
-          </aside>
+            </div>
+            <aside
+              className={cn(
+                "h-full shrink-0 overflow-hidden border-l border-[var(--border)] bg-[var(--card)] transition-[transform,opacity] duration-200 ease-gd",
+                (pane === "grid" && selected) || (pane === "discover" && selectedDiscover)
+                  ? "translate-x-0 opacity-100"
+                  : "pointer-events-none w-0 translate-x-3 opacity-0 border-transparent",
+              )}
+              style={
+                (pane === "grid" && selected) || (pane === "discover" && selectedDiscover)
+                  ? { width: "var(--detail-w)" }
+                  : undefined
+              }
+            >
+              <div className="h-full overflow-auto p-4" style={{ minWidth: "var(--detail-w)" }}>
+                {pane === "grid" && selected ? (
+                  <Detail
+                    tool={selected}
+                    onBack={() => setSelected(null)}
+                    onLaunch={() => tryLaunch(selected)}
+                    onInstall={async () => {
+                      const need = (selected.host_needs || []).find((n) => !n.found);
+                      const cmd = runtimeInstallCommand(need?.name || selected.runtime || "");
+                      if (!cmd) {
+                        showError("No install command for this runtime on this OS");
+                        return;
+                      }
+                      try {
+                        await navigator.clipboard.writeText(cmd);
+                      } catch {
+                        /* ignore */
+                      }
+                      toast(cmd);
+                    }}
+                    onPin={async () => {
+                      try {
+                        const p = await ipc.pinTool(selected.id);
+                        toast(`Pinned ${p}`);
+                      } catch (e) {
+                        showError((e as Error).message);
+                      }
+                    }}
+                    onFav={async () => {
+                      await ipc.setFavorite(selected.id);
+                      await loadTools();
+                    }}
+                    onTrust={async () => {
+                      await ipc.setTrusted(selected.id, !selected.trusted);
+                      await loadTools();
+                    }}
+                    onForget={async () => {
+                      await ipc.forgetTool(selected.id);
+                      setSelected(null);
+                      await loadTools();
+                    }}
+                    onFolder={() => ipc.openFolder(selected.id)}
+                    onReadme={() => ipc.openReadme(selected.id)}
+                    onGithub={() => ipc.openGithub(selected.id)}
+                    onFork={async () => {
+                      if (selected.github_owner && selected.github_repo) {
+                        await ipc.openGithubPage(selected.github_owner, selected.github_repo, "fork");
+                      }
+                    }}
+                    onEditor={() => ipc.openEditor(selected.id)}
+                  />
+                ) : null}
+                {pane === "discover" && selectedDiscover ? (
+                  <DiscoverDetail
+                    repo={selectedDiscover}
+                    local={allTools.find((t) => t.github_owner === selectedDiscover.owner && t.github_repo === selectedDiscover.repo)}
+                    onBack={() => setSelectedDiscover(null)}
+                    onStart={() => {
+                      const t = allTools.find((x) => x.github_owner === selectedDiscover.owner && x.github_repo === selectedDiscover.repo);
+                      if (t) tryLaunch(t);
+                      else toast("Install first");
+                    }}
+                    onView={() => ipc.openGithubPage(selectedDiscover.owner, selectedDiscover.repo, "view")}
+                    onFork={() => ipc.openGithubPage(selectedDiscover.owner, selectedDiscover.repo, "fork")}
+                    onReadme={() => ipc.openGithubPage(selectedDiscover.owner, selectedDiscover.repo, "readme")}
+                    onInstall={() => installRepo(selectedDiscover)}
+                  />
+                ) : null}
+              </div>
+            </aside>
+          </div>
         </div>
       </section>
 
@@ -705,7 +760,7 @@ export default function App() {
           onMouseLeave={() => setMenu(null)}
         >
           {[
-            ["Launch", () => tryLaunch(menu.tool)],
+            ["Start", () => tryLaunch(menu.tool)],
             ["Open folder", () => ipc.openFolder(menu.tool.id)],
             ["Favorite", () => ipc.setFavorite(menu.tool.id).then(loadTools)],
             ["Forget", () => ipc.forgetTool(menu.tool.id).then(() => { setSelected(null); loadTools(); })],
@@ -797,11 +852,12 @@ function Empty({ status, scanning, githubOnly, onSettings, onRescan }: { status:
 }
 
 function Detail({
-  tool, onBack, onLaunch, onPin, onFav, onTrust, onForget, onFolder, onReadme, onGithub, onEditor,
+  tool, onBack, onLaunch, onInstall, onPin, onFav, onTrust, onForget, onFolder, onReadme, onGithub, onFork, onEditor,
 }: {
   tool: Tool;
   onBack: () => void;
   onLaunch: () => void;
+  onInstall: () => void;
   onPin: () => void;
   onFav: () => void;
   onTrust: () => void;
@@ -809,17 +865,24 @@ function Detail({
   onFolder: () => void;
   onReadme: () => void;
   onGithub: () => void;
+  onFork: () => void;
   onEditor: () => void;
 }) {
   const blurb = cleanDesc(tool.description, 360) || actionPreview(tool);
   const docs = (tool.tags || []).includes("docs-only") || tool.intent === "docs-only";
   const st = planStatus(tool);
   const stack = [runtimeLabel(tool), tool.framework, tool.role].filter(Boolean).join(" · ");
+  const missing = (tool.host_needs || []).some((n) => !n.found);
+  const gh = !!(tool.github_owner && tool.github_repo);
   return (
     <div>
-      <div className="mb-4 flex gap-2">
+      <div className="mb-4 flex flex-wrap gap-2">
         <Button variant="ghost" onClick={onBack}>Return</Button>
-        <Button onClick={onLaunch}><Play className="h-4 w-4" />{canLaunch(tool) ? "Launch" : "Inspect"}</Button>
+        <Button onClick={onLaunch}><Play className="h-4 w-4" />Start</Button>
+        {gh ? <Button variant="ghost" onClick={onFork}><GitFork className="h-4 w-4" />Fork</Button> : null}
+        {gh ? <Button variant="ghost" onClick={onGithub}><Github className="h-4 w-4" />View</Button> : null}
+        <Button variant="ghost" onClick={onReadme}><FileText className="h-4 w-4" />README</Button>
+        {missing ? <Button onClick={onInstall}>Install</Button> : null}
       </div>
       <ToolIcon tool={tool} size="64px" />
       <h2 className="mt-3 text-xl font-semibold">{tool.name}</h2>
@@ -840,7 +903,10 @@ function Detail({
       {tool.host_needs?.length ? (
         <ul className="mt-3 text-xs text-[var(--muted)]">
           {tool.host_needs.map((n) => (
-            <li key={n.name}>{n.found ? "●" : "○"} {n.name}{n.found ? "" : " missing"}</li>
+            <li key={n.name}>
+              {n.found ? "●" : "○"} {n.name}
+              {n.found ? "" : ` · ${runtimeInstallCommand(n.name) || "missing"}`}
+            </li>
           ))}
         </ul>
       ) : null}
@@ -868,12 +934,45 @@ function Detail({
         <Button variant="ghost" onClick={onPin}>Pin to desktop</Button>
         <Button variant="ghost" onClick={onFav}><Star className="h-4 w-4" /> Favorite</Button>
         <Button variant="ghost" onClick={onFolder}><Folder className="h-4 w-4" /> Open folder</Button>
-        <Button variant="ghost" onClick={onReadme}>README</Button>
-        <Button variant="ghost" onClick={onGithub}><Github className="h-4 w-4" /> GitHub</Button>
         <Button variant="ghost" onClick={onEditor}>Editor</Button>
         <Button variant="ghost" onClick={onTrust}><Shield className="h-4 w-4" /> {tool.trusted ? "Untrust" : "Trust"}</Button>
         <Button variant="ghost" onClick={onForget}>Forget</Button>
       </div>
+    </div>
+  );
+}
+
+function DiscoverDetail({
+  repo, local, onBack, onStart, onView, onFork, onReadme, onInstall,
+}: {
+  repo: DiscoverRepo;
+  local?: Tool;
+  onBack: () => void;
+  onStart: () => void;
+  onView: () => void;
+  onFork: () => void;
+  onReadme: () => void;
+  onInstall: () => void;
+}) {
+  const blurb = cleanDesc(repo.description, 360);
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Button variant="ghost" onClick={onBack}>Return</Button>
+        <Button onClick={onStart} disabled={!local}><Play className="h-4 w-4" />Start</Button>
+        <Button variant="ghost" onClick={onFork}><GitFork className="h-4 w-4" />Fork</Button>
+        <Button variant="ghost" onClick={onView}><Github className="h-4 w-4" />View</Button>
+        <Button variant="ghost" onClick={onReadme}><FileText className="h-4 w-4" />README</Button>
+        <Button onClick={onInstall}>Install</Button>
+      </div>
+      <ToolIcon tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path } : { id: "", name: repo.repo, icon_path: null }} size="64px" />
+      <h2 className="mt-3 text-xl font-semibold">{repo.repo}</h2>
+      <div className="text-xs text-[var(--muted)]">{repo.owner}/{repo.repo}</div>
+      {blurb ? <p className="mt-3 text-sm leading-relaxed">{blurb}</p> : null}
+      <p className="mt-2 text-xs text-[var(--muted)]">{repo.stars ?? 0} stars{local ? " · installed locally" : ""}</p>
+      <p className="mt-3 font-mono text-xs text-[var(--muted)]">
+        Install downloads the release built for this OS. Nothing is executed until you press Start.
+      </p>
     </div>
   );
 }

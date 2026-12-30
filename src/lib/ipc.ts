@@ -66,6 +66,8 @@ async function httpInvoke(cmd: string, args: Record<string, unknown> = {}) {
       return json("/api/open-readme", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
     case "open_github":
       return json("/api/open-github", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
+    case "open_github_page":
+      return json("/api/open-github-page", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: args.owner, repo: args.repo, page: args.page || "view" }) });
     case "open_editor":
       return json("/api/open-editor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: args.id }) });
     case "check_updates": {
@@ -122,6 +124,8 @@ export const ipc = {
   openFolder: (id: string) => invokeCmd("open_folder", { id }),
   openReadme: (id: string) => invokeCmd("open_readme", { id }),
   openGithub: (id: string) => invokeCmd("open_github", { id }),
+  openGithubPage: (owner: string, repo: string, page = "view") =>
+    invokeCmd("open_github_page", { owner, repo, page }),
   openEditor: (id: string) => invokeCmd("open_editor", { id }),
   checkUpdates: () => invokeCmd<number>("check_updates"),
   setLaunchOpts: (id: string, working_dir: string | null, env_vars: Record<string, string>) =>
