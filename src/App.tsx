@@ -103,6 +103,7 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number; tool: Tool } | null>(null);
   const toastId = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const discoverSeq = useRef(0);
 
   const toast = useCallback((text: string) => {
     const id = ++toastId.current;
@@ -322,19 +323,28 @@ export default function App() {
       showError("Enter a search query");
       return;
     }
+    const started = Date.now();
+    const seq = ++discoverSeq.current;
     setDiscoverBusy(true);
+    setDiscoverHits([]);
+    setSelectedDiscover(null);
     try {
       const rows = await ipc.discoverSearch(discoverQ, cat);
+      const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const wait = 560 - (Date.now() - started);
+      if (!reduce && wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (seq !== discoverSeq.current) return;
       setDiscoverHits(Array.isArray(rows) ? rows : []);
       setDiscoverTried(true);
     } catch (e) {
+      if (seq !== discoverSeq.current) return;
       const err = e as IpcError;
       setDiscoverHits([]);
       setDiscoverTried(true);
       if (err.status === 429) setRateText(err.message);
       else showError(err.message);
     } finally {
-      setDiscoverBusy(false);
+      if (seq === discoverSeq.current) setDiscoverBusy(false);
     }
   }
 
@@ -444,7 +454,7 @@ export default function App() {
             <Search className="absolute left-2 h-4 w-4 text-[var(--muted)]" />
             <Input
               ref={searchRef}
-              className="pl-8"
+              className="pl-8 pr-8"
               placeholder={pane === "discover" ? "Search GitHub repositories" : "Search name, owner, runtime, description"}
               value={pane === "discover" ? discoverQ : query}
               onChange={(e) => (pane === "discover" ? setDiscoverQ(e.target.value) : setQuery(e.target.value))}
@@ -455,6 +465,7 @@ export default function App() {
                 }
               }}
             />
+            {pane === "discover" && discoverBusy ? <Loader2 className="absolute right-2 h-4 w-4 spin text-[var(--accent)]" /> : null}
           </label>
           <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
             <span className={cn("h-2 w-2 rounded-full bg-[var(--ok)]", scanning && "dot-pulse bg-[var(--muted)]")} />
@@ -542,7 +553,7 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
                   {tools.map((tool, i) => {
                     const blurb = cleanDesc(tool.description) || actionPreview(tool);
                     const st = planStatus(tool);
@@ -572,7 +583,7 @@ export default function App() {
                         <div className="text-xs text-[var(--muted)]">
                           {tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}
                         </div>
-                        <div className="text-sm leading-snug text-[var(--text)]">{blurb}</div>
+                        <div className="mt-1 min-h-[2.5em] text-sm leading-snug text-[var(--text)] line-clamp-2">{blurb || "No description."}</div>
                         <div className="mt-auto flex flex-wrap items-center gap-2">
                           <Button
                             size="sm"
@@ -637,50 +648,77 @@ export default function App() {
                 Search public GitHub repositories. Install runs <span className="font-mono">git clone</span> into your Downloads folder (or home, or the folder in Settings). Nothing is launched automatically. Scanning stays offline.
               </p>
               <form className="mt-4 flex gap-2" onSubmit={runDiscover}>
-                <Input value={discoverQ} onChange={(e) => setDiscoverQ(e.target.value)} placeholder="Search GitHub repositories" />
+                <Input
+                  value={discoverQ}
+                  onChange={(e) => setDiscoverQ(e.target.value)}
+                  placeholder="Search GitHub repositories"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void runDiscover();
+                    }
+                  }}
+                />
                 <Button type="submit" disabled={discoverBusy}>
                   {discoverBusy ? <Loader2 className="h-4 w-4 spin" /> : <Search className="h-4 w-4" />}
                   {discoverBusy ? "Searching" : "Search"}
                 </Button>
               </form>
               <div className="mt-3 flex gap-2">
-                {["all", "cli", "appimages", "utilities"].map((c) => (
+                {[
+                  { id: "all", label: "All" },
+                  { id: "cli", label: "CLI" },
+                  { id: "appimages", label: "AppImages" },
+                  { id: "utilities", label: "Utilities" },
+                ].map((c) => (
                   <Button
-                    key={c}
+                    key={c.id}
                     size="sm"
-                    variant={discoverChip === c ? "default" : "ghost"}
+                    variant={discoverChip === c.id ? "default" : "ghost"}
                     onClick={() => {
-                      if (discoverQ.trim()) void runDiscover(undefined, c);
-                      else setDiscoverChip(c);
+                      if (discoverQ.trim()) void runDiscover(undefined, c.id);
+                      else setDiscoverChip(c.id);
                     }}
                   >
-                    {c}
+                    {c.label}
                   </Button>
                 ))}
               </div>
               {rateText ? <div className="banner-in mt-3 rounded-gd bg-[var(--accent-soft)] p-2 text-sm">{rateText}</div> : null}
               <DownloadBar progress={dl} onCancel={() => ipc.cancelDownload()} />
               {discoverBusy ? (
-                <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
-                  {Array.from({ length: 6 }).map((_, i) => (
-                    <div key={i} className="skeleton" style={{ ["--stagger" as string]: i }} />
-                  ))}
+                <div className="mt-4" aria-busy="true" aria-live="polite">
+                  <div className="mb-3 flex items-center gap-2 text-sm text-[var(--muted)]">
+                    <Loader2 className="h-4 w-4 spin text-[var(--accent)]" />
+                    Searching GitHub…
+                  </div>
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
+                    {Array.from({ length: 8 }).map((_, i) => (
+                      <div key={i} className="skeleton skin-card" style={{ ["--stagger" as string]: i }}>
+                        <div className="skeleton-icon" />
+                        <div className="skeleton-line w-2/3" />
+                        <div className="skeleton-line w-1/2" />
+                        <div className="skeleton-line w-full" />
+                        <div className="skeleton-line w-1/3" />
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : null}
               {!discoverBusy && discoverTried && !discoverHits.length ? (
                 <p className="mt-8 text-sm text-[var(--muted)]">No repositories matched. Try another query, or add a GitHub token in Settings if GitHub rate-limits you.</p>
               ) : null}
               {!discoverBusy ? (
-              <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
+              <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
                 {discoverHits.map((repo, i) => {
-                  const blurb = cleanDesc(repo.description);
+                  const blurb = cleanDesc(repo.description, 120);
                   const local = allTools.find((t) => t.github_owner === repo.owner && t.github_repo === repo.repo);
                   return (
                     <article
                       key={`${repo.owner}/${repo.repo}`}
                       style={{ ["--stagger" as string]: i }}
                       className={cn(
-                        "card-lift skin-card rise-in cursor-pointer border border-[var(--border)] bg-[var(--card)]",
+                        "card-lift skin-card rise-in flex cursor-pointer flex-col border border-[var(--border)] bg-[var(--card)]",
                         selectedDiscover?.owner === repo.owner && selectedDiscover?.repo === repo.repo && "is-selected",
                       )}
                       onClick={() => setSelectedDiscover(repo)}
@@ -689,13 +727,17 @@ export default function App() {
                         <ToolIcon
                           tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path, runtime: local.runtime } : { id: "", name: repo.repo, icon_path: null }}
                           kind={repo.language}
+                          avatarUrl={local?.icon_path ? null : repo.avatar_url}
+                          avatarOwner={repo.owner}
                         />
-                        {repo.language ? <span className="text-[11px] text-[var(--muted)]">{repo.language}</span> : null}
+                        {repo.language ? <span className="rounded-full bg-[var(--hover)] px-2 py-0.5 text-[11px] text-[var(--muted)]">{repo.language}</span> : null}
                       </div>
-                      <div className="mt-2 font-medium">{repo.repo}</div>
-                      <div className="text-xs text-[var(--muted)]">{repo.owner}/{repo.repo}</div>
-                      {blurb ? <div className="mt-1 text-sm">{blurb}</div> : null}
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                      <div className="mt-3 font-medium leading-tight tracking-tight">{repo.repo}</div>
+                      <div className="truncate text-xs text-[var(--muted)]">{repo.owner}/{repo.repo}</div>
+                      <p className="mt-1 min-h-[2.5em] text-sm leading-snug text-[var(--text)] line-clamp-2">
+                        {blurb || "No description on GitHub."}
+                      </p>
+                      <div className="mt-auto flex flex-wrap items-center gap-2 pt-2 text-xs text-[var(--muted)]">
                         <span>★ {compactNumber(repo.stars ?? 0)}</span>
                         <span className="inline-flex items-center gap-1"><GitFork className="h-3 w-3" />{compactNumber(repo.forks ?? 0)}</span>
                       </div>
@@ -1114,6 +1156,8 @@ function DiscoverDetail({
         tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path, runtime: local.runtime } : { id: "", name: repo.repo, icon_path: null }}
         size="64px"
         kind={repo.language}
+        avatarUrl={local?.icon_path ? null : repo.avatar_url}
+        avatarOwner={repo.owner}
       />
       <h2 className="mt-3 text-xl font-semibold">{repo.repo}</h2>
       <div className="text-xs text-[var(--muted)]">{repo.owner}/{repo.repo}</div>

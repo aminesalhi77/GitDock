@@ -80,6 +80,8 @@ async function httpInvoke(cmd: string, args: Record<string, unknown> = {}) {
       return `/api/icon?id=${encodeURIComponent(String(args.id || ""))}`;
     case "discover_search":
       return json(`/api/discover?q=${encodeURIComponent(String(args.q || ""))}&category=${encodeURIComponent(String(args.category || "all"))}`);
+    case "discover_icon":
+      return `/api/discover/icon?owner=${encodeURIComponent(String(args.owner || ""))}&url=${encodeURIComponent(String(args.url || ""))}`;
     case "discover_assets":
       return json(`/api/discover/assets?owner=${encodeURIComponent(String(args.owner || ""))}&repo=${encodeURIComponent(String(args.repo || ""))}`);
     case "start_download":
@@ -131,6 +133,7 @@ export const ipc = {
   setLaunchOpts: (id: string, working_dir: string | null, env_vars: Record<string, string>) =>
     invokeCmd("set_launch_opts", { id, working_dir, env_vars }),
   toolIcon: (id: string) => invokeCmd<string>("tool_icon", { id }),
+  discoverIcon: (owner: string, url: string) => invokeCmd<string>("discover_icon", { owner, url }),
   discoverSearch: (q: string, category: string) => invokeCmd<DiscoverRepo[]>("discover_search", { q, category }),
   discoverAssets: (owner: string, repo: string) => invokeCmd<DiscoverRelease>("discover_assets", { owner, repo }),
   startDownload: (args: Record<string, unknown>) => invokeCmd("start_download", args),

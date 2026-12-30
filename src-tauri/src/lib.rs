@@ -171,6 +171,22 @@ fn discover_search(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn discover_icon(
+    state: tauri::State<'_, Arc<AppState>>,
+    owner: String,
+    url: Option<String>,
+) -> Result<String, String> {
+    let state = state.inner().clone();
+    block_db(move || {
+        let (bytes, ctype) = state
+            .discover_icon(&owner, url.as_deref().unwrap_or(""))
+            .map_err(|e| e.message().to_string())?;
+        Ok(format!("data:{ctype};base64,{}", b64(&bytes)))
+    })
+    .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn discover_assets(
     state: tauri::State<Arc<AppState>>,
     owner: String,
@@ -283,6 +299,7 @@ pub fn run() {
             open_github_page,
             tool_icon,
             discover_search,
+            discover_icon,
             discover_assets,
             start_download,
             download_progress,

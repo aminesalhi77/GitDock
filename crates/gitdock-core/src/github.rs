@@ -160,6 +160,103 @@ pub fn github_get(url: &str, token: Option<&str>) -> Result<String> {
     Err(fail_message(&got.code, &got.stderr, token))
 }
 
+const AVATAR_MAX: usize = 256 * 1024;
+
+/// GitHub user/org avatars only. The webview never loads GitHub; core fetches bytes.
+pub fn is_avatar_url(url: &str) -> bool {
+    let u = url.trim();
+    u.starts_with("https://avatars.githubusercontent.com/")
+        && u.len() <= 240
+        && !u.contains("..")
+        && !u.contains('\\')
+        && !u.contains(' ')
+        && u.chars().all(|c| c.is_ascii() && !c.is_ascii_control())
+}
+
+fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(b"GIF8") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    None
+}
+
+fn split_curl_bytes(stdout: &[u8]) -> (Vec<u8>, String) {
+    const MARK: &[u8] = b"GITDOCK_HTTP:";
+    match stdout.windows(MARK.len()).rposition(|w| w == MARK) {
+        Some(i) => {
+            let mut body = stdout[..i].to_vec();
+            if body.last() == Some(&b'\n') {
+                body.pop();
+            }
+            if body.last() == Some(&b'\r') {
+                body.pop();
+            }
+            let code = String::from_utf8_lossy(&stdout[i + MARK.len()..])
+                .trim()
+                .to_string();
+            (body, code)
+        }
+        None => (stdout.to_vec(), "000".into()),
+    }
+}
+
+/// Download a GitHub avatar. Never follows off avatars.githubusercontent.com.
+pub fn fetch_avatar(url: &str) -> Result<(Vec<u8>, &'static str)> {
+    if !is_avatar_url(url) {
+        return Err(Error::new("refusing non-avatar URL"));
+    }
+    let output = match Command::new(curl_program())
+        .args([
+            "-sS",
+            "-L",
+            "--globoff",
+            "--http1.1",
+            "-A",
+            "GitDock/0.2",
+            "-H",
+            "Accept: image/*",
+            "--connect-timeout",
+            "6",
+            "--max-time",
+            "12",
+            "--max-filesize",
+            "262144",
+            "--max-redirs",
+            "3",
+            "--proto-redir",
+            "=https",
+            "-w",
+            "\nGITDOCK_HTTP:%{http_code}",
+            url,
+        ])
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) => return Err(Error::new(format!("curl not available: {e}"))),
+    };
+    let (body, code) = split_curl_bytes(&output.stdout);
+    if code == "403" || code == "429" {
+        return Err(rate_limit_err());
+    }
+    if code != "200" {
+        return Err(Error::new("avatar download failed"));
+    }
+    if body.len() > AVATAR_MAX {
+        return Err(Error::new("avatar too large"));
+    }
+    let ctype = sniff_image(&body).ok_or_else(|| Error::new("avatar was not an image"))?;
+    Ok((body, ctype))
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct GitHubRepoMeta {
     pub description: Option<String>,
@@ -229,5 +326,25 @@ mod tests {
         assert!(github_error_json(
             "{\"message\":\"Bad credentials\",\"documentation_url\":\"https://docs.github.com\"}"
         ));
+    }
+
+    #[test]
+    fn avatar_url_allowlist() {
+        assert!(is_avatar_url("https://avatars.githubusercontent.com/u/1?v=4"));
+        assert!(!is_avatar_url("https://evil.example/x.png"));
+        assert!(!is_avatar_url("https://api.github.com/repos/a/b"));
+        assert!(!is_avatar_url("https://avatars.githubusercontent.com/../u/1"));
+        assert!(!is_avatar_url("http://avatars.githubusercontent.com/u/1"));
+        assert!(fetch_avatar("https://evil.example/x.png").is_err());
+    }
+
+    #[test]
+    fn sniff_png_jpeg() {
+        assert_eq!(sniff_image(&[0x89, b'P', b'N', b'G']), Some("image/png"));
+        assert_eq!(sniff_image(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(sniff_image(b"<html>"), None);
+        let (body, code) = split_curl_bytes(b"\x89PNG\nGITDOCK_HTTP:200");
+        assert_eq!(code, "200");
+        assert_eq!(body, b"\x89PNG");
     }
 }
