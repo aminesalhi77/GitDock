@@ -44,13 +44,14 @@ npm install
 npm run tauri build
 ```
 
-CachyOS is Arch-based; the same packages apply. Installers land under `src-tauri/target/release/bundle/` (`deb` is not produced on Arch — use `pacman` / AppImage, or install the binary from `src-tauri/target/release/gitdock-app`).
-
-To build only Linux bundles:
+CachyOS is Arch-based; the same packages apply. `npm run tauri build` currently bundles **pacman only**. Then:
 
 ```sh
-npx tauri build --bundles pacman,appimage,deb,rpm
+cd src-tauri/target/release/bundle/pacman
+makepkg -si
 ```
+
+Or run the binary at `src-tauri/target/release/gitdock-app`.
 
 ---
 

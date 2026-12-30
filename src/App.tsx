@@ -33,6 +33,7 @@ import { actionPreview, cleanDesc, compactNumber, downloadPercent, formatBytes, 
 import { applyAccent, applySkin, applyTheme, cycleTheme, persistView, readAccent, readSkin, readTheme, readView } from "@/lib/theme";
 import { ACCENTS, RUNTIME_LABEL, SKINS, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import gitdockLogo from "@/assets/gitdock-logo.png";
 
 const BUILD = "0.2.0";
 
@@ -377,11 +378,7 @@ export default function App() {
     <div className="flex h-full bg-[var(--bg)] text-[var(--text)]">
       <aside className="flex w-[var(--sidebar-w)] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)]">
         <div className="flex items-center gap-3 px-4 py-4">
-          <svg className="h-8 w-8 text-[var(--accent)]" viewBox="0 0 32 32" aria-hidden>
-            <rect rx="8" width="32" height="32" fill="currentColor" />
-            <path fill="none" stroke="#F5F4F0" strokeWidth="2.2" d="M8 20h16M10 20V12a6 6 0 0 1 12 0v8" />
-            <circle cx="16" cy="11" r="2" fill="#F5F4F0" />
-          </svg>
+          <img src={gitdockLogo} alt="" className="h-9 w-9 rounded-[22%] shadow-sm" />
           <div>
             <div className="font-semibold tracking-tight">GitDock</div>
             <div className="text-[11px] text-[var(--muted)]">v{BUILD} · Local GitHub tools</div>
