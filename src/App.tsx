@@ -29,7 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
-import { actionPreview, cleanDesc, downloadPercent, formatBytes, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
+import { actionPreview, cleanDesc, compactNumber, downloadPercent, formatBytes, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
 import { applyAccent, applyTheme, cycleTheme, persistView, readAccent, readTheme, readView } from "@/lib/theme";
 import { ACCENTS, RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -526,6 +526,12 @@ export default function App() {
                         <div className="truncate text-xs text-[var(--muted)]">{tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}</div>
                         <div className="truncate font-mono text-[11px] text-[var(--muted)]">{actionPreview(tool)}</div>
                       </div>
+                      <div className="flex shrink-0 gap-1" onClick={(e) => e.stopPropagation()}>
+                        <Button size="sm" onClick={() => tryLaunch(tool)}><Play className="h-3.5 w-3.5" />Start</Button>
+                        {tool.github_owner && tool.github_repo ? (
+                          <Button size="sm" variant="ghost" onClick={() => void ipc.openGithubPage(tool.github_owner!, tool.github_repo!, "fork")}><GitFork className="h-3.5 w-3.5" />Fork</Button>
+                        ) : null}
+                      </div>
                     </article>
                   ))}
                 </div>
@@ -561,7 +567,28 @@ export default function App() {
                           {tool.github_owner && tool.github_repo ? `${tool.github_owner}/${tool.github_repo}` : tool.path}
                         </div>
                         <div className="text-sm leading-snug text-[var(--text)]">{blurb}</div>
-                        <div className="mt-auto flex items-center gap-2">
+                        <div className="mt-auto flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void tryLaunch(tool);
+                            }}
+                          >
+                            <Play className="h-3.5 w-3.5" />Start
+                          </Button>
+                          {tool.github_owner && tool.github_repo ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void ipc.openGithubPage(tool.github_owner!, tool.github_repo!, "fork");
+                              }}
+                            >
+                              <GitFork className="h-3.5 w-3.5" />Fork
+                            </Button>
+                          ) : null}
                           <div className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--muted)]">{actionPreview(tool)}</div>
                           <button
                             type="button"
@@ -652,11 +679,26 @@ export default function App() {
                       )}
                       onClick={() => setSelectedDiscover(repo)}
                     >
-                      <ToolIcon tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path } : { id: "", name: repo.repo, icon_path: null }} />
+                      <div className="flex items-start justify-between gap-2">
+                        <ToolIcon
+                          tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path, runtime: local.runtime } : { id: "", name: repo.repo, icon_path: null }}
+                          kind={repo.language}
+                        />
+                        {repo.language ? <span className="text-[11px] text-[var(--muted)]">{repo.language}</span> : null}
+                      </div>
                       <div className="mt-2 font-medium">{repo.repo}</div>
                       <div className="text-xs text-[var(--muted)]">{repo.owner}/{repo.repo}</div>
                       {blurb ? <div className="mt-1 text-sm">{blurb}</div> : null}
-                      <div className="mt-2 text-xs text-[var(--muted)]">{repo.stars ?? 0} stars</div>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                        <span>★ {compactNumber(repo.stars ?? 0)}</span>
+                        <span className="inline-flex items-center gap-1"><GitFork className="h-3 w-3" />{compactNumber(repo.forks ?? 0)}</span>
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                        <Button size="sm" onClick={() => void installRepo(repo)}>Clone</Button>
+                        <Button size="sm" variant="ghost" onClick={() => void ipc.openGithubPage(repo.owner, repo.repo, "fork")}>
+                          <GitFork className="h-3.5 w-3.5" />Fork
+                        </Button>
+                      </div>
                     </article>
                   );
                 })}
@@ -1037,11 +1079,19 @@ function DiscoverDetail({
         <Button variant="ghost" onClick={onReadme}><FileText className="h-4 w-4" />README</Button>
         <Button onClick={onInstall}>Install</Button>
       </div>
-      <ToolIcon tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path } : { id: "", name: repo.repo, icon_path: null }} size="64px" />
+      <ToolIcon
+        tool={local ? { id: local.id, name: local.name, icon_path: local.icon_path, runtime: local.runtime } : { id: "", name: repo.repo, icon_path: null }}
+        size="64px"
+        kind={repo.language}
+      />
       <h2 className="mt-3 text-xl font-semibold">{repo.repo}</h2>
       <div className="text-xs text-[var(--muted)]">{repo.owner}/{repo.repo}</div>
       {blurb ? <p className="mt-3 text-sm leading-relaxed">{blurb}</p> : null}
-      <p className="mt-2 text-xs text-[var(--muted)]">{repo.stars ?? 0} stars{local ? " · installed locally" : ""}</p>
+      <p className="mt-2 text-xs text-[var(--muted)]">
+        ★ {compactNumber(repo.stars ?? 0)} · {compactNumber(repo.forks ?? 0)} forks
+        {repo.language ? ` · ${repo.language}` : ""}
+        {local ? " · installed locally" : ""}
+      </p>
       <p className="mt-3 font-mono text-xs text-[var(--muted)]">
         Install runs git clone into your Downloads folder (or home). Nothing is executed until you press Start.
       </p>
