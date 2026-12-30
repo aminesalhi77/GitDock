@@ -34,7 +34,7 @@ import { applyAccent, applySkin, applyTheme, cycleTheme, persistView, readAccent
 import { ACCENTS, RUNTIME_LABEL, SKINS, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import gitdockLogo from "@/assets/gitdock-logo.png";
-import { REPLAY_INTRO_EVENT } from "@/components/IntroOverlay";
+import { REPLAY_INTRO_EVENT, prefersReducedMotion } from "@/components/IntroOverlay";
 
 const BUILD = "0.3.0";
 
@@ -812,7 +812,7 @@ export default function App() {
                 <h4 className="mb-2 text-sm font-semibold">Appearance</h4>
                 <p className="mb-2 text-xs text-[var(--muted)]">Skin changes radius, type, and density — not only the accent hue.</p>
                 <label className="mb-3 flex gap-2 text-sm"><input type="checkbox" checked={!!config.skip_intro} onChange={(e) => setConfig({ ...config, skip_intro: e.target.checked })} /> Skip startup animation</label>
-                <Button variant="ghost" size="sm" className="mb-3" onClick={() => window.dispatchEvent(new Event(REPLAY_INTRO_EVENT))}>Preview intro</Button>
+                <Button variant="ghost" size="sm" className="mb-3" disabled={prefersReducedMotion()} title={prefersReducedMotion() ? "Reduced motion is on in your system settings, so the intro is skipped" : undefined} onClick={() => window.dispatchEvent(new Event(REPLAY_INTRO_EVENT))}>Preview intro</Button>
                 <div className="mb-4 grid grid-cols-2 gap-2">
                   {SKINS.map((s) => (
                     <button

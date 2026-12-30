@@ -8,17 +8,23 @@ import {
   finalProgress,
   poseAt,
 } from "@/lib/introTimeline";
-import dockUrl from "@/assets/intro/dock.png";
-import hangingUrl from "@/assets/intro/hanging.png";
-import catUrl from "@/assets/intro/cat.png";
-import carryUrl from "@/assets/intro/carry.png";
-import hullUrl from "@/assets/intro/hull.png";
-import stackLowUrl from "@/assets/intro/stacklow.png";
-import stackTopUrl from "@/assets/intro/stacktop.png";
+import dockUrl from "@/assets/intro/dock.svg";
+import hangingUrl from "@/assets/intro/hanging.svg";
+import catUrl from "@/assets/intro/cat.svg";
+import carryUrl from "@/assets/intro/carry.svg";
+import hullUrl from "@/assets/intro/hull.svg";
+import stackLowUrl from "@/assets/intro/stacklow.svg";
+import stackTopUrl from "@/assets/intro/stacktop.svg";
 import fullMarkUrl from "@/assets/gitdock-logo.png";
 
 /** Settings > Appearance > "Preview intro" dispatches this to play the intro again. */
 export const REPLAY_INTRO_EVENT = "gitdock:replay-intro";
+
+/** True when the OS asks for reduced motion. The intro is then skipped entirely. */
+export function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 // Tile colour sampled from media/gitdock-logo.png.
 const TILE = "#C85422";
@@ -67,14 +73,15 @@ export function IntroOverlay() {
 
   useEffect(() => {
     let cancelled = false;
+    const reduce = prefersReducedMotion();
     ipc
       .getConfig()
       .then((cfg) => {
-        if (!cancelled) setPlaying(!cfg.skip_intro);
+        if (!cancelled) setPlaying(!reduce && !cfg.skip_intro);
       })
       .catch(() => {
-        // If the setting cannot be read, play the intro rather than hide it.
-        if (!cancelled) setPlaying(true);
+        // If the setting cannot be read, play the intro rather than hide it (unless reduced motion).
+        if (!cancelled) setPlaying(!reduce);
       });
     return () => {
       cancelled = true;
@@ -83,6 +90,7 @@ export function IntroOverlay() {
 
   useEffect(() => {
     const replay = () => {
+      if (prefersReducedMotion()) return;
       setPlaying(true);
       setSession((s) => s + 1);
     };
