@@ -41,6 +41,18 @@ pub fn normalize_github_url(url: &str) -> Option<String> {
     Some(format!("https://github.com/{owner}/{repo}"))
 }
 
+/// `view` | `fork` | `readme` — github.com only.
+pub fn github_page_url(owner: &str, repo: &str, page: &str) -> Option<String> {
+    if !valid_github_component(owner) || !valid_github_component(repo) {
+        return None;
+    }
+    Some(match page {
+        "fork" => format!("https://github.com/{owner}/{repo}/fork"),
+        "readme" => format!("https://github.com/{owner}/{repo}#readme"),
+        _ => format!("https://github.com/{owner}/{repo}"),
+    })
+}
+
 pub fn valid_github_component(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
@@ -174,6 +186,11 @@ mod tests {
             normalize_github_url("https://github.com/acme/tools.git").as_deref(),
             Some("https://github.com/acme/tools")
         );
+        assert_eq!(
+            github_page_url("acme", "tools", "fork").as_deref(),
+            Some("https://github.com/acme/tools/fork")
+        );
+        assert_eq!(github_page_url("../x", "tools", "view"), None);
         assert_eq!(
             parse_github_remote("git+ssh://git@github.com/acme/tools.git"),
             Some(("acme".into(), "tools".into()))

@@ -426,6 +426,12 @@ impl AppState {
         }
     }
 
+    pub fn open_github_page(&self, owner: &str, repo: &str, page: &str) -> Result<()> {
+        let url = crate::git::github_page_url(owner, repo, page)
+            .ok_or_else(|| Error::new("invalid GitHub owner/repo"))?;
+        open_url(&url)
+    }
+
     pub fn open_editor_id(&self, id: &str) -> Result<()> {
         let tool = self.tool(id)?;
         open_in_editor(&tool)

@@ -148,6 +148,18 @@ fn open_github(state: tauri::State<Arc<AppState>>, id: String) -> Result<(), Str
 }
 
 #[tauri::command(rename_all = "snake_case")]
+fn open_github_page(
+    state: tauri::State<Arc<AppState>>,
+    owner: String,
+    repo: String,
+    page: Option<String>,
+) -> Result<(), String> {
+    state
+        .open_github_page(&owner, &repo, &page.unwrap_or_else(|| "view".into()))
+        .map_err(|e| e.message().to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn discover_search(
     state: tauri::State<Arc<AppState>>,
     q: String,
@@ -268,6 +280,7 @@ pub fn run() {
             open_folder,
             open_readme,
             open_github,
+            open_github_page,
             tool_icon,
             discover_search,
             discover_assets,

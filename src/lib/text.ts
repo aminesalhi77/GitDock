@@ -44,6 +44,63 @@ export function statusLabel(status: string): string {
   return "Inspect";
 }
 
+export function hostOs(): "linux" | "macos" | "windows" {
+  const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  if (/windows/i.test(ua)) return "windows";
+  if (/mac os|macintosh/i.test(ua)) return "macos";
+  return "linux";
+}
+
+export function runtimeInstallCommand(need: string, os = hostOs()): string {
+  const raw = String(need || "").toLowerCase();
+  const key = raw.includes("godot")
+    ? "godot"
+    : raw.includes("node") || raw.includes("npm")
+      ? "node"
+      : raw.includes("go")
+        ? "go"
+        : raw.includes("python") || raw.includes("pip")
+          ? "python"
+          : raw.includes("rust") || raw.includes("cargo")
+            ? "rust"
+            : raw;
+  const table: Record<string, Record<string, string>> = {
+    go: {
+      linux: "sudo apt install golang-go",
+      macos: "brew install go",
+      windows: "winget install GoLang.Go",
+    },
+    node: {
+      linux: "sudo apt install nodejs npm",
+      macos: "brew install node",
+      windows: "winget install OpenJS.NodeJS",
+    },
+    python: {
+      linux: "sudo apt install python3 python3-pip python3-venv",
+      macos: "brew install python",
+      windows: "winget install Python.Python.3.12",
+    },
+    rust: {
+      linux: "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh",
+      macos: "brew install rustup && rustup default stable",
+      windows: "winget install Rustlang.Rustup",
+    },
+    godot: {
+      linux: "sudo apt install godot4 || flatpak install flathub org.godotengine.Godot",
+      macos: "brew install --cask godot",
+      windows: "winget install GodotEngine.GodotEngine",
+    },
+  };
+  return table[key]?.[os] || "";
+}
+
+export function pickDiscoverAsset<T extends { recommended?: boolean; is_checksum?: boolean; score?: number }>(
+  assets: T[] | null | undefined,
+): T | undefined {
+  const rows = (assets || []).filter((a) => !a.is_checksum);
+  return rows.find((a) => a.recommended) || rows.find((a) => (a.score || 0) > 0) || rows[0];
+}
+
 export function actionPreview(tool: { launch_command?: string; caveat?: string | null; intent?: string } | null | undefined): string {
   const cmd = String(tool?.launch_command || "").trim();
   if (cmd) return cmd;

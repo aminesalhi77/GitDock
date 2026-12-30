@@ -208,6 +208,10 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
         ("POST", "/api/open-folder") => map_id(body, |id, _| map_err(state.open_folder_id(id))),
         ("POST", "/api/open-readme") => map_id(body, |id, _| map_err(state.open_readme_id(id))),
         ("POST", "/api/open-github") => map_id(body, |id, _| map_err(state.open_github_id(id))),
+        ("POST", "/api/open-github-page") => match serde_json::from_slice::<GithubPageBody>(body) {
+            Ok(p) => map_err(state.open_github_page(&p.owner, &p.repo, p.page.as_deref().unwrap_or("view"))),
+            Err(e) => json_err(400, &e.to_string()),
+        },
         ("GET", "/api/discover") => {
             let q = query_param(query, "q").unwrap_or_default();
             let category = query_param(query, "category").unwrap_or_else(|| "all".into());
@@ -263,6 +267,14 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
         }
         _ => (404, "text/plain; charset=utf-8", b"not found".to_vec()),
     }
+}
+
+#[derive(Deserialize)]
+struct GithubPageBody {
+    owner: String,
+    repo: String,
+    #[serde(default)]
+    page: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -432,6 +444,7 @@ mod tests {
         "open_folder",
         "open_readme",
         "open_github",
+        "open_github_page",
         "tool_icon",
         "discover_search",
         "discover_assets",
@@ -456,6 +469,7 @@ mod tests {
         "/api/open-folder",
         "/api/open-readme",
         "/api/open-github",
+        "/api/open-github-page",
         "/api/icon",
         "/api/discover",
         "/api/discover/assets",
