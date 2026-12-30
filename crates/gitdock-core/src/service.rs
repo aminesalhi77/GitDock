@@ -9,7 +9,7 @@ use std::thread;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{normalize_accent, AppConfig};
+use crate::config::{normalize_accent, normalize_skin, AppConfig};
 use crate::desktop::create_desktop_icon;
 use crate::discover::{
     cleanup_part_files, clone_github_repo, list_release_assets, search_repos, tool_from_download,
@@ -489,6 +489,7 @@ impl AppState {
         let mut cfg = self.config.lock().unwrap();
         let mut next = incoming;
         next.accent = normalize_accent(&next.accent);
+        next.skin = normalize_skin(&next.skin);
         *cfg = next;
         cfg.save()
     }

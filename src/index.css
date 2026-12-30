@@ -23,6 +23,14 @@
   --sidebar-w: 240px;
   --detail-w: 340px;
   --top: 56px;
+  --radius: 12px;
+  --radius-card: 16px;
+  --shadow-card: none;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font);
+  --pad: 1rem;
+  --card-min-h: 196px;
+  --track: 0em;
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -54,12 +62,71 @@
 [data-theme="dark"][data-accent="violet"] { --accent-soft: #2e2234; }
 [data-theme="dark"][data-accent="slate"] { --accent-soft: #262b30; }
 
+[data-skin="forge"] {
+  --radius: 8px;
+  --radius-card: 10px;
+  --sidebar-w: 208px;
+  --detail-w: 300px;
+  --top: 48px;
+  --font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: ui-sans-serif, system-ui, sans-serif;
+  --pad: 0.75rem;
+  --card-min-h: 168px;
+  --track: 0.04em;
+  --shadow-card: inset 0 0 0 1px var(--border);
+}
+[data-theme="dark"][data-skin="forge"] {
+  --bg: #101010;
+  --sidebar: #141414;
+  --card: #1a1a1a;
+  --hover: #242424;
+  --border: #2c2c2c;
+}
+[data-skin="garden"] {
+  --radius: 20px;
+  --radius-card: 24px;
+  --sidebar-w: 256px;
+  --detail-w: 360px;
+  --font-display: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  --pad: 1.25rem;
+  --card-min-h: 220px;
+  --shadow-card: 0 14px 40px color-mix(in srgb, var(--text) 8%, transparent);
+}
+[data-theme="light"][data-skin="garden"] {
+  --bg: #f3efe6;
+  --sidebar: #ebe4d6;
+  --card: #fffcf7;
+  --hover: #e7dfd0;
+  --border: #d9d0c0;
+}
+[data-skin="night"] {
+  --radius: 10px;
+  --radius-card: 14px;
+  --sidebar-w: 228px;
+  --detail-w: 320px;
+  --card-min-h: 180px;
+  --shadow-card: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+[data-theme="dark"][data-skin="night"] {
+  --bg: #0c0b0a;
+  --sidebar: #12100e;
+  --card: #181512;
+  --hover: #241c16;
+  --border: #3d2a1e;
+  --text: #f7f1ea;
+}
+
 html, body, #root {
   height: 100%;
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: var(--font);
+  letter-spacing: var(--track);
+}
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+  letter-spacing: 0;
 }
 
 * { box-sizing: border-box; }
@@ -67,7 +134,7 @@ html, body, #root {
 .card-icon {
   width: 64px;
   height: 64px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -182,7 +249,17 @@ html, body, #root {
 .banner-in { animation: banner-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .spin { animation: spin 0.8s linear infinite; }
 .card-lift {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
   transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1), border-color 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.skin-card {
+  min-height: var(--card-min-h);
+  padding: var(--pad);
+}
+[data-skin="forge"] nav button {
+  padding-top: 0.4rem;
+  padding-bottom: 0.4rem;
 }
 .card-lift:hover {
   transform: translateY(-4px);
