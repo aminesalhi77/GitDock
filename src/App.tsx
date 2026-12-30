@@ -29,7 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
-import { actionPreview, cleanDesc, downloadPercent, formatBytes, isArchiveAssetName, pickDiscoverAsset, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
+import { actionPreview, cleanDesc, downloadPercent, formatBytes, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
 import { applyAccent, applyTheme, cycleTheme, persistView, readAccent, readTheme, readView } from "@/lib/theme";
 import { ACCENTS, RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -334,22 +334,15 @@ export default function App() {
 
   async function installRepo(repo: DiscoverRepo) {
     try {
-      const rel = await ipc.discoverAssets(repo.owner, repo.repo);
-      const asset = pickDiscoverAsset(rel.assets);
-      if (!asset) {
-        throw new Error(
-          "No installable release for this OS. The latest GitHub release has no AppImage, binary, or archive to run — only files like JSON. Use View to open the repo.",
-        );
-      }
       await ipc.startDownload({
-        url: asset.url,
-        filename: asset.name,
+        url: `https://github.com/${repo.owner}/${repo.repo}.git`,
+        filename: repo.repo,
         owner: repo.owner,
         repo: repo.repo,
         description: repo.description,
-        extract: isArchiveAssetName(asset.name),
+        extract: false,
       });
-      toast("Download started");
+      toast("Cloning…");
       for (let i = 0; i < 1500; i += 1) {
         const p = await ipc.downloadProgress();
         setDl(p);
@@ -608,7 +601,7 @@ export default function App() {
             <div key="discover" className="pane-in">
               <h2 className="text-2xl font-semibold tracking-tight">Discover</h2>
               <p className="mt-1 text-sm text-[var(--muted)]">
-                Search public GitHub repositories. Downloads are saved locally, indexed as untrusted, and never launched automatically. Scanning stays offline.
+                Search public GitHub repositories. Install runs <span className="font-mono">git clone</span> into your Downloads folder (or home, or the folder in Settings). Nothing is launched automatically. Scanning stays offline.
               </p>
               <form className="mt-4 flex gap-2" onSubmit={runDiscover}>
                 <Input value={discoverQ} onChange={(e) => setDiscoverQ(e.target.value)} placeholder="Search GitHub repositories" />
@@ -689,8 +682,8 @@ export default function App() {
               </section>
               <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 1 }}>
                 <h4 className="mb-2 text-sm font-semibold">GitHub</h4>
-                <label className="block text-sm">Download folder
-                  <Input value={config.download_dir || ""} onChange={(e) => setConfig({ ...config, download_dir: e.target.value || null })} />
+                <label className="block text-sm">Clone folder (git clone destination; default is Downloads or home)
+                  <Input value={config.download_dir || ""} onChange={(e) => setConfig({ ...config, download_dir: e.target.value || null })} placeholder="Downloads or home" />
                 </label>
                 <label className="mt-2 block text-sm">GitHub token (optional, stored locally, never logged)
                   <Input type="password" autoComplete="off" value={config.github_token} onChange={(e) => setConfig({ ...config, github_token: e.target.value })} />
@@ -1003,7 +996,7 @@ function DownloadBar({ progress, onCancel }: { progress: DownloadProgress | null
   const busy = !["done", "error", "cancelled"].includes(progress.status);
   return (
     <div className="mt-3 rounded-gd border border-[var(--border)] p-3 text-sm">
-      <div className="font-medium">{progress.status === "downloading" ? "Downloading" : progress.status}</div>
+      <div className="font-medium">{progress.status === "downloading" ? "Downloading" : progress.status === "cloning" ? "Cloning" : progress.status}</div>
       <div className="mt-1 text-xs text-[var(--muted)]">
         {formatBytes(progress.bytes || 0)}
         {progress.total ? ` / ${formatBytes(progress.total)}` : ""}
@@ -1050,7 +1043,7 @@ function DiscoverDetail({
       {blurb ? <p className="mt-3 text-sm leading-relaxed">{blurb}</p> : null}
       <p className="mt-2 text-xs text-[var(--muted)]">{repo.stars ?? 0} stars{local ? " · installed locally" : ""}</p>
       <p className="mt-3 font-mono text-xs text-[var(--muted)]">
-        Install downloads the release built for this OS. Nothing is executed until you press Start.
+        Install runs git clone into your Downloads folder (or home). Nothing is executed until you press Start.
       </p>
       <DownloadBar progress={progress} onCancel={() => ipc.cancelDownload()} />
     </div>

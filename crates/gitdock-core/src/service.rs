@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::config::{normalize_accent, AppConfig};
 use crate::desktop::create_desktop_icon;
 use crate::discover::{
-    cleanup_part_files, download_asset, fetch_checksum_hex, find_checksum_url, list_release_assets,
-    search_repos, tool_from_download, DiscoverRelease, DiscoverRepo, DownloadProgress,
+    cleanup_part_files, clone_github_repo, list_release_assets, search_repos, tool_from_download,
+    DiscoverRelease, DiscoverRepo, DownloadProgress,
 };
+use crate::scan::{scan, ScanOptions};
 use crate::error::{Error, Result};
 use crate::github::fetch_repo_meta;
 use crate::index::ToolIndex;
@@ -551,7 +552,11 @@ impl AppState {
         self.download_cancel.lock().unwrap().store(true, Ordering::SeqCst);
         cleanup_part_files(&self.config.lock().unwrap().download_dir_or_default());
         let mut p = self.download.lock().unwrap();
-        if p.status == "downloading" || p.status == "verifying" || p.status == "extracting" {
+        if p.status == "downloading"
+            || p.status == "verifying"
+            || p.status == "extracting"
+            || p.status == "cloning"
+        {
             p.status = "cancelled".into();
             p.message = "Download cancelled".into();
         }
@@ -566,12 +571,7 @@ impl AppState {
         description: Option<String>,
         extract: bool,
     ) -> Result<()> {
-        if crate::discover::is_metadata_name(&filename) || crate::discover::is_checksum_name(&filename)
-        {
-            return Err(Error::new(
-                "Refusing to install a metadata file. This repository's latest release has no installable binary for this OS.",
-            ));
-        }
+        let _ = (url, filename, extract);
         {
             let mut busy = self.download_busy.lock().unwrap();
             if *busy {
@@ -588,7 +588,7 @@ impl AppState {
             status: "queued".into(),
             bytes: 0,
             total: 0,
-            message: "Starting download".into(),
+            message: "Starting git clone".into(),
             path: None,
             checksum: String::new(),
         };
@@ -596,58 +596,53 @@ impl AppState {
         let token = self.github_token();
         let st = Arc::clone(self);
         thread::spawn(move || {
-            let listed = st.discover_assets(&owner, &repo).ok();
-            let checksum_url = listed
-                .as_ref()
-                .and_then(|rel| find_checksum_url(&rel.assets, &filename));
-            let checksum = checksum_url
-                .as_ref()
-                .and_then(|u| fetch_checksum_hex(u, &filename, token.as_deref()));
-            let expected_total = listed
-                .as_ref()
-                .and_then(|rel| {
-                    rel.assets
-                        .iter()
-                        .find(|a| a.name == filename)
-                        .map(|a| a.size)
-                })
-                .unwrap_or(0);
-            let result = download_asset(
-                &url,
-                &filename,
+            let result = clone_github_repo(
+                &owner,
+                &repo,
                 &dest_dir,
                 token.as_deref(),
-                checksum.as_deref(),
-                checksum_url.is_some(),
-                extract,
                 &cancel,
-                expected_total,
                 |p| {
                     *st.download.lock().unwrap() = p.clone();
                 },
             );
             match result {
                 Ok(path) => {
-                    let tool = tool_from_download(&path, &owner, &repo, description);
+                    let mut tools = {
+                        let opts = ScanOptions {
+                            roots: vec![path.clone()],
+                            github_only: true,
+                            include_local_apps: false,
+                            include_unknown_executables: false,
+                            max_millis: 20_000,
+                            ..ScanOptions::default()
+                        };
+                        scan(&opts)
+                    };
+                    if tools.is_empty() {
+                        tools.push(tool_from_download(&path, &owner, &repo, description));
+                    }
                     let save_err = {
                         let mut idx = st.index.lock().unwrap();
-                        idx.insert_tool(tool);
+                        for mut tool in tools {
+                            if !tool.tags.iter().any(|t| t == "downloaded") {
+                                tool.tags.push("downloaded".into());
+                            }
+                            idx.insert_tool(tool);
+                        }
                         st.persist(&idx).err()
                     };
                     let mut p = st.download.lock().unwrap();
                     p.path = Some(path.to_string_lossy().into_owned());
                     if let Some(e) = save_err {
                         p.status = "error".into();
-                        p.message = format!("downloaded but could not update the index: {e}");
+                        p.message = format!("cloned but could not update the index: {e}");
                     } else {
                         p.status = "done".into();
-                        if p.checksum == "unverified" {
-                            p.message = "Indexed as untrusted. Checksum file was present but SHA-256 could not be verified.".into();
-                        } else if p.checksum == "verified" {
-                            p.message = "Indexed as untrusted. SHA-256 verified. GitDock never auto-launches downloads.".into();
-                        } else {
-                            p.message = "Indexed as untrusted. GitDock never auto-launches downloads.".into();
-                        }
+                        p.message = format!(
+                            "Cloned to {}. Indexed; GitDock never auto-launches.",
+                            path.display()
+                        );
                     }
                 }
                 Err(e) => {
