@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/icon.svg" width="88" alt="GitDock mark">
+  <img src="media/gitdock-logo.png" width="88" alt="GitDock mark">
 </p>
 
 <h1 align="center">GitDock</h1>
@@ -323,7 +323,7 @@ TESTING.md            how we test
 MIT OR Apache-2.0. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE](LICENSE).
 
 <p align="center">
-  <img src="media/icon.svg" width="40" alt="">
+  <img src="media/gitdock-logo.png" width="40" alt="">
   <br>
   <sub>GitDock 0.2.0 · local GitHub tools, docked.</sub>
 </p>
