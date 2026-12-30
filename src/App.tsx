@@ -9,6 +9,7 @@ import {
   Github,
   Grid3x3,
   List as ListIcon,
+  Loader2,
   Moon,
   Play,
   RefreshCw,
@@ -91,9 +92,10 @@ export default function App() {
   const [discoverQ, setDiscoverQ] = useState("");
   const [discoverHits, setDiscoverHits] = useState<DiscoverRepo[]>([]);
   const [selectedDiscover, setSelectedDiscover] = useState<DiscoverRepo | null>(null);
-  const [detailOn, setDetailOn] = useState(false);
   const [slideIn, setSlideIn] = useState(false);
   const [discoverChip, setDiscoverChip] = useState("all");
+  const [discoverBusy, setDiscoverBusy] = useState(false);
+  const [discoverTried, setDiscoverTried] = useState(false);
   const [rateText, setRateText] = useState("");
   const [dl, setDl] = useState<DownloadProgress | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; tool: Tool } | null>(null);
@@ -238,15 +240,12 @@ export default function App() {
   const detailWanted = (pane === "grid" && !!selected) || (pane === "discover" && !!selectedDiscover);
   useEffect(() => {
     if (detailWanted) {
-      setDetailOn(true);
       const id = window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => setSlideIn(true));
       });
       return () => window.cancelAnimationFrame(id);
     }
     setSlideIn(false);
-    const t = window.setTimeout(() => setDetailOn(false), 480);
-    return () => window.clearTimeout(t);
   }, [detailWanted]);
 
   useEffect(() => {
@@ -307,16 +306,29 @@ export default function App() {
     }
   }
 
-  async function runDiscover(ev?: React.FormEvent) {
+  async function runDiscover(ev?: React.FormEvent, chip?: string) {
     ev?.preventDefault();
+    const cat = chip || discoverChip;
+    if (chip) setDiscoverChip(chip);
     setRateText("");
+    setError("");
+    if (!discoverQ.trim()) {
+      showError("Enter a search query");
+      return;
+    }
+    setDiscoverBusy(true);
     try {
-      const rows = await ipc.discoverSearch(discoverQ, discoverChip);
+      const rows = await ipc.discoverSearch(discoverQ, cat);
       setDiscoverHits(Array.isArray(rows) ? rows : []);
+      setDiscoverTried(true);
     } catch (e) {
       const err = e as IpcError;
+      setDiscoverHits([]);
+      setDiscoverTried(true);
       if (err.status === 429) setRateText(err.message);
       else showError(err.message);
+    } finally {
+      setDiscoverBusy(false);
     }
   }
 
@@ -382,7 +394,7 @@ export default function App() {
                 key={f.id}
                 type="button"
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm transition-opacity",
+                  "nav-btn flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm",
                   pane === "grid" && filter === f.id ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--hover)]",
                 )}
                 onClick={() => {
@@ -401,14 +413,14 @@ export default function App() {
           })}
           <button
             type="button"
-            className={cn("flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm", pane === "discover" && "bg-[var(--accent-soft)]")}
+            className={cn("nav-btn flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm", pane === "discover" && "bg-[var(--accent-soft)]")}
             onClick={() => { setPane("discover"); setSelected(null); setSelectedDiscover(null); }}
           >
             <Compass className="h-4 w-4" /> Discover
           </button>
           <button
             type="button"
-            className={cn("flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm", pane === "settings" && "bg-[var(--accent-soft)]")}
+            className={cn("nav-btn flex w-full items-center gap-2 rounded-gd px-3 py-2 text-left text-sm", pane === "settings" && "bg-[var(--accent-soft)]")}
             onClick={() => { setPane("settings"); setSelected(null); setSelectedDiscover(null); }}
           >
             <SettingsIcon className="h-4 w-4" /> Settings
@@ -445,6 +457,12 @@ export default function App() {
               placeholder={pane === "discover" ? "Search GitHub repositories" : "Search name, owner, runtime, description"}
               value={pane === "discover" ? discoverQ : query}
               onChange={(e) => (pane === "discover" ? setDiscoverQ(e.target.value) : setQuery(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && pane === "discover") {
+                  e.preventDefault();
+                  void runDiscover();
+                }
+              }}
             />
           </label>
           <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
@@ -478,13 +496,13 @@ export default function App() {
               <ListIcon className="h-4 w-4" /> List
             </Button>
           </div>
-          <Button onClick={rescan}>
-            <RefreshCw className="h-4 w-4" /> Rescan
+          <Button onClick={rescan} disabled={scanning}>
+            <RefreshCw className={cn("h-4 w-4", scanning && "spin")} /> Rescan
           </Button>
         </header>
 
         {error ? (
-          <div className="flex items-center justify-between bg-[var(--accent-soft)] px-4 py-2 text-sm">
+          <div className="banner-in flex items-center justify-between bg-[var(--accent-soft)] px-4 py-2 text-sm">
             <span>{error}</span>
             <Button variant="ghost" size="sm" onClick={() => setError("")}>Dismiss</Button>
           </div>
@@ -494,7 +512,7 @@ export default function App() {
           <div className="flex h-full min-h-0">
             <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
           {pane === "grid" && (
-            <div>
+            <div key="grid" className="pane-in">
               {!tools.length ? (
                 <Empty status={status} scanning={scanning} githubOnly={config.github_only} onSettings={() => setPane("settings")} onRescan={rescan} />
               ) : view === "list" ? (
@@ -503,7 +521,7 @@ export default function App() {
                     <article
                       key={tool.id}
                       style={{ ["--stagger" as string]: i }}
-                      className={cn("rise-in flex cursor-pointer items-center gap-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-3 transition-transform duration-300 ease-gd hover:-translate-y-0.5", selected?.id === tool.id && "border-[var(--accent)]")}
+                      className={cn("card-lift rise-in flex cursor-pointer items-center gap-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-3", selected?.id === tool.id && "is-selected")}
                       onClick={() => setSelected(tool)}
                       onDoubleClick={() => tryLaunch(tool)}
                       onContextMenu={(e) => {
@@ -536,7 +554,7 @@ export default function App() {
                         key={tool.id}
                         style={{ ["--stagger" as string]: i }}
                         title="Click for details · double-click to launch"
-                        className={cn("rise-in flex min-h-[196px] cursor-pointer flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform duration-300 ease-gd hover:-translate-y-[3px]", selected?.id === tool.id && "border-[var(--accent)]")}
+                        className={cn("card-lift rise-in flex min-h-[196px] cursor-pointer flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4", selected?.id === tool.id && "is-selected")}
                         onClick={() => setSelected(tool)}
                         onDoubleClick={() => tryLaunch(tool)}
                         onContextMenu={(e) => {
@@ -595,34 +613,57 @@ export default function App() {
           )}
 
           {pane === "discover" && (
-            <div>
+            <div key="discover" className="pane-in">
               <h2 className="text-2xl font-semibold tracking-tight">Discover</h2>
               <p className="mt-1 text-sm text-[var(--muted)]">
                 Search public GitHub repositories. Downloads are saved locally, indexed as untrusted, and never launched automatically. Scanning stays offline.
               </p>
               <form className="mt-4 flex gap-2" onSubmit={runDiscover}>
                 <Input value={discoverQ} onChange={(e) => setDiscoverQ(e.target.value)} placeholder="Search GitHub repositories" />
-                <Button type="submit">Search</Button>
+                <Button type="submit" disabled={discoverBusy}>
+                  {discoverBusy ? <Loader2 className="h-4 w-4 spin" /> : <Search className="h-4 w-4" />}
+                  {discoverBusy ? "Searching" : "Search"}
+                </Button>
               </form>
               <div className="mt-3 flex gap-2">
                 {["all", "cli", "appimages", "utilities"].map((c) => (
-                  <Button key={c} size="sm" variant={discoverChip === c ? "default" : "ghost"} onClick={() => setDiscoverChip(c)}>
+                  <Button
+                    key={c}
+                    size="sm"
+                    variant={discoverChip === c ? "default" : "ghost"}
+                    onClick={() => {
+                      if (discoverQ.trim()) void runDiscover(undefined, c);
+                      else setDiscoverChip(c);
+                    }}
+                  >
                     {c}
                   </Button>
                 ))}
               </div>
-              {rateText ? <div className="mt-3 rounded-gd bg-[var(--accent-soft)] p-2 text-sm">{rateText}</div> : null}
+              {rateText ? <div className="banner-in mt-3 rounded-gd bg-[var(--accent-soft)] p-2 text-sm">{rateText}</div> : null}
               <DownloadBar progress={dl} onCancel={() => ipc.cancelDownload()} />
+              {discoverBusy ? (
+                <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="skeleton" style={{ ["--stagger" as string]: i }} />
+                  ))}
+                </div>
+              ) : null}
+              {!discoverBusy && discoverTried && !discoverHits.length ? (
+                <p className="mt-8 text-sm text-[var(--muted)]">No repositories matched. Try another query, or add a GitHub token in Settings if GitHub rate-limits you.</p>
+              ) : null}
+              {!discoverBusy ? (
               <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
-                {discoverHits.map((repo) => {
+                {discoverHits.map((repo, i) => {
                   const blurb = cleanDesc(repo.description);
                   const local = allTools.find((t) => t.github_owner === repo.owner && t.github_repo === repo.repo);
                   return (
                     <article
                       key={`${repo.owner}/${repo.repo}`}
+                      style={{ ["--stagger" as string]: i }}
                       className={cn(
-                        "rise-in cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform duration-300 ease-gd hover:-translate-y-[3px]",
-                        selectedDiscover?.owner === repo.owner && selectedDiscover?.repo === repo.repo && "border-[var(--accent)]",
+                        "card-lift rise-in cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4",
+                        selectedDiscover?.owner === repo.owner && selectedDiscover?.repo === repo.repo && "is-selected",
                       )}
                       onClick={() => setSelectedDiscover(repo)}
                     >
@@ -635,14 +676,15 @@ export default function App() {
                   );
                 })}
               </div>
+              ) : null}
             </div>
           )}
 
           {pane === "settings" && (
-            <div className="mx-auto max-w-[640px] p-2">
+            <div key="settings" className="pane-in mx-auto max-w-[640px] p-2">
               <h2 className="text-2xl font-semibold">Settings</h2>
               <p className="mb-4 text-sm text-[var(--muted)]">Scan, GitHub, and appearance. Nothing is uploaded. Scanning never executes files.</p>
-              <section className="mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4">
+              <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 0 }}>
                 <h4 className="mb-2 text-sm font-semibold">Scan</h4>
                 <label className="block text-sm">
                   Scan roots (one path per line)
@@ -653,7 +695,7 @@ export default function App() {
                 <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={config.include_local_apps} onChange={(e) => setConfig({ ...config, include_local_apps: e.target.checked })} /> Also index AppImages and desktop entries</label>
                 <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={config.include_unknown_executables} onChange={(e) => setConfig({ ...config, include_unknown_executables: e.target.checked })} /> Include unknown executables in Downloads</label>
               </section>
-              <section className="mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4">
+              <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 1 }}>
                 <h4 className="mb-2 text-sm font-semibold">GitHub</h4>
                 <label className="block text-sm">Download folder
                   <Input value={config.download_dir || ""} onChange={(e) => setConfig({ ...config, download_dir: e.target.value || null })} />
@@ -663,7 +705,7 @@ export default function App() {
                 </label>
                 <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={config.github_metadata} onChange={(e) => setConfig({ ...config, github_metadata: e.target.checked })} /> Fetch GitHub descriptions (opt-in, no local paths sent)</label>
               </section>
-              <section className="mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4">
+              <section className="rise-in mb-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-4" style={{ ["--stagger" as string]: 2 }}>
                 <h4 className="mb-2 text-sm font-semibold">Appearance</h4>
                 <div className="flex flex-wrap gap-2">
                   {ACCENTS.map((a) => (
@@ -688,10 +730,10 @@ export default function App() {
             </div>
             <aside
               className={cn(
-                "h-full shrink-0 overflow-hidden border-l bg-[var(--card)]",
-                detailOn ? "border-[var(--border)]" : "border-transparent",
+                "detail-aside h-full shrink-0 overflow-hidden border-l bg-[var(--card)]",
+                slideIn ? "border-[var(--border)]" : "border-transparent",
               )}
-              style={{ width: detailOn ? "var(--detail-w)" : 0 }}
+              style={{ width: slideIn ? "var(--detail-w)" : 0 }}
             >
               <div
                 className={cn(
@@ -776,7 +818,7 @@ export default function App() {
 
       {menu ? (
         <div
-          className="fixed z-20 min-w-[220px] rounded-gd border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
+          className="pop-in fixed z-20 min-w-[220px] rounded-gd border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg"
           style={{ left: menu.x, top: menu.y }}
           onMouseLeave={() => setMenu(null)}
         >
@@ -794,8 +836,8 @@ export default function App() {
       ) : null}
 
       {palette ? (
-        <div className="fixed inset-0 z-40 grid justify-items-center bg-[var(--overlay)] pt-[12vh]" onClick={() => setPalette(false)}>
-          <div className="w-[min(560px,calc(100%-32px))] overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--card)]" onClick={(e) => e.stopPropagation()}>
+        <div className="overlay-in fixed inset-0 z-40 grid justify-items-center bg-[var(--overlay)] pt-[12vh]" onClick={() => setPalette(false)}>
+          <div className="pop-in w-[min(560px,calc(100%-32px))] overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--card)]" onClick={(e) => e.stopPropagation()}>
             <Input className="h-12 rounded-none border-0 border-b border-[var(--border)]" placeholder="Launch a tool…" value={paletteQ} onChange={(e) => setPaletteQ(e.target.value)} autoFocus />
             <div className="max-h-[360px] overflow-auto p-1.5">
               {allTools.filter((t) => t.name.toLowerCase().includes(paletteQ.toLowerCase())).slice(0, 20).map((t) => (
