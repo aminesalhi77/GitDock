@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use crate::discover::is_non_executable_name;
 use crate::error::{Error, Result};
 use crate::scan::split_exec;
 use crate::tool::{LaunchMode, RunIntent, Tool, ToolKind};
@@ -33,6 +34,11 @@ pub fn launch(tool: &Tool, confirmed: bool) -> Result<LaunchOutcome> {
         return Err(Error::new(
             "refusing to launch a documentation file — inspect the README instead",
         ));
+    }
+    if let Some(name) = data_file_name(tool) {
+        return Err(Error::new(format!(
+            "This download is not a program ({name}). The latest release had no installable binary for this OS. Forget it, then use View on GitHub."
+        )));
     }
     if is_random_python_launch(tool) {
         return Err(Error::new(
@@ -155,6 +161,51 @@ fn is_random_python_launch(tool: &Tool) -> bool {
         return false;
     }
     true
+}
+
+fn file_name_of(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(path)
+        .to_string()
+}
+
+fn data_file_name(tool: &Tool) -> Option<String> {
+    let argv = split_exec(&tool.launch_command);
+    let mut candidates: Vec<&str> = vec![&tool.path];
+    if let Some(first) = argv.first() {
+        candidates.push(first.as_str());
+    }
+    for p in candidates {
+        let name = file_name_of(p);
+        if is_non_executable_name(&name) {
+            return Some(name);
+        }
+        if looks_like_json_or_text(Path::new(p)) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn looks_like_json_or_text(path: &Path) -> bool {
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 64];
+    let Ok(n) = f.read(&mut buf) else {
+        return false;
+    };
+    if n == 0 {
+        return false;
+    }
+    let first = buf[..n]
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+        .unwrap_or(0);
+    first == b'{' || first == b'['
 }
 
 fn is_docs_launch(command: &str) -> bool {
@@ -537,6 +588,19 @@ mod tests {
         t.plan_status = "ready".into();
         t.entry_path = Some("cmd/nuclei/main.go".into());
         assert!(!should_inspect(&t));
+    }
+
+    #[test]
+    fn refuses_json_download() {
+        let mut t = untrusted_tool();
+        t.trusted = true;
+        t.path = "/home/cheester/Applications/GitDock/feature-catalog.json".into();
+        t.launch_command = t.path.clone();
+        let err = launch(&t, true).unwrap_err();
+        assert!(err.message().to_ascii_lowercase().contains("not a program"));
+        assert!(err.message().contains("feature-catalog.json"));
+        assert!(!err.message().contains("Permission denied"));
+        assert!(!err.message().contains("no runnable command for this repo"));
     }
 
     #[test]

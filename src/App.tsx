@@ -29,7 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
-import { actionPreview, cleanDesc, downloadPercent, formatBytes, pickDiscoverAsset, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
+import { actionPreview, cleanDesc, downloadPercent, formatBytes, isArchiveAssetName, pickDiscoverAsset, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
 import { applyAccent, applyTheme, cycleTheme, persistView, readAccent, readTheme, readView } from "@/lib/theme";
 import { ACCENTS, RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -336,27 +336,19 @@ export default function App() {
     try {
       const rel = await ipc.discoverAssets(repo.owner, repo.repo);
       const asset = pickDiscoverAsset(rel.assets);
-      if (asset) {
-        await ipc.startDownload({
-          url: asset.url,
-          filename: asset.name,
-          owner: repo.owner,
-          repo: repo.repo,
-          description: repo.description,
-          extract: false,
-        });
-      } else if (rel.source_zip_url) {
-        await ipc.startDownload({
-          url: rel.source_zip_url,
-          filename: `${repo.repo}-src.zip`,
-          owner: repo.owner,
-          repo: repo.repo,
-          description: repo.description,
-          extract: true,
-        });
-      } else {
-        throw new Error("No installable release for this repository");
+      if (!asset) {
+        throw new Error(
+          "No installable release for this OS. The latest GitHub release has no AppImage, binary, or archive to run — only files like JSON. Use View to open the repo.",
+        );
       }
+      await ipc.startDownload({
+        url: asset.url,
+        filename: asset.name,
+        owner: repo.owner,
+        repo: repo.repo,
+        description: repo.description,
+        extract: isArchiveAssetName(asset.name),
+      });
       toast("Download started");
       for (let i = 0; i < 1500; i += 1) {
         const p = await ipc.downloadProgress();
@@ -1046,7 +1038,7 @@ function DiscoverDetail({
     <div>
       <div className="mb-4 flex flex-wrap gap-2">
         <Button variant="ghost" onClick={onBack}>Return</Button>
-        <Button onClick={onStart} disabled={!local}><Play className="h-4 w-4" />Start</Button>
+        <Button onClick={onStart} disabled={!local || !String(local.launch_command || "").trim()}><Play className="h-4 w-4" />Start</Button>
         <Button variant="ghost" onClick={onFork}><GitFork className="h-4 w-4" />Fork</Button>
         <Button variant="ghost" onClick={onView}><Github className="h-4 w-4" />View</Button>
         <Button variant="ghost" onClick={onReadme}><FileText className="h-4 w-4" />README</Button>

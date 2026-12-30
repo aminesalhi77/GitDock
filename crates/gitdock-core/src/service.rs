@@ -566,6 +566,12 @@ impl AppState {
         description: Option<String>,
         extract: bool,
     ) -> Result<()> {
+        if crate::discover::is_metadata_name(&filename) || crate::discover::is_checksum_name(&filename)
+        {
+            return Err(Error::new(
+                "Refusing to install a metadata file. This repository's latest release has no installable binary for this OS.",
+            ));
+        }
         {
             let mut busy = self.download_busy.lock().unwrap();
             if *busy {

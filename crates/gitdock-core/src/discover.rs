@@ -13,7 +13,7 @@ use crate::github::github_get;
 use crate::hash::stable_id;
 use crate::paths::{default_download_dir, is_under};
 use crate::time::now_iso8601;
-use crate::tool::{LaunchMode, Runtime, Tool, ToolKind, CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_LOW};
+use crate::tool::{LaunchMode, RunIntent, Runtime, Tool, ToolKind, CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_LOW};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoverRepo {
@@ -130,10 +130,53 @@ pub fn host_arch() -> &'static str {
     }
 }
 
+/// True for release notes, catalogs, images, and other non-programs.
+pub fn is_metadata_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    const EXTS: &[&str] = &[
+        ".json",
+        ".txt",
+        ".md",
+        ".markdown",
+        ".rst",
+        ".yml",
+        ".yaml",
+        ".toml",
+        ".xml",
+        ".csv",
+        ".html",
+        ".htm",
+        ".svg",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".pdf",
+        ".asc",
+        ".sig",
+        ".pem",
+        ".pub",
+    ];
+    if EXTS.iter().any(|e| n.ends_with(e)) {
+        return true;
+    }
+    n.contains("sbom")
+        || n.contains("attestation")
+        || n.contains("provenance")
+        || n.contains(".intoto")
+}
+
+/// Names that must never be `exec`'d (catalogs, checksums, archives).
+pub fn is_non_executable_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    is_metadata_name(&n) || is_checksum_name(&n) || is_archive_name(&n)
+}
+
 /// Score a release asset name for the given OS/arch. Higher is better.
 pub fn score_asset_name(name: &str, os: &str, arch: &str) -> i32 {
     let n = name.to_ascii_lowercase();
-    if is_checksum_name(&n) {
+    if is_checksum_name(&n) || is_metadata_name(&n) {
         return -100;
     }
     let mut score = 0;
@@ -145,8 +188,11 @@ pub fn score_asset_name(name: &str, os: &str, arch: &str) -> i32 {
             if n.contains("linux") || n.contains("gnu") {
                 score += 20;
             }
-            if n.ends_with(".tar.gz") || n.ends_with(".tgz") {
+            if n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") {
                 score += 8;
+            }
+            if n.ends_with(".zip") {
+                score += 6;
             }
             if n.contains("darwin")
                 || n.contains("macos")
@@ -209,6 +255,12 @@ pub fn score_asset_name(name: &str, os: &str, arch: &str) -> i32 {
             }
         }
         _ => {}
+    }
+    if score == 0 && os == "linux" {
+        let base = n.rsplit(['/', '\\']).next().unwrap_or(&n);
+        if !base.contains('.') {
+            score += 12;
+        }
     }
     score
 }
@@ -763,6 +815,12 @@ pub fn download_asset(
     mut on_progress: impl FnMut(&DownloadProgress),
 ) -> Result<PathBuf> {
     let safe = sanitize_filename(filename);
+    if is_metadata_name(&safe) || is_checksum_name(&safe) {
+        return Err(Error::new(
+            "Refusing to install a metadata file. This repository's latest release has no installable binary for this OS.",
+        ));
+    }
+    let should_extract = extract || is_archive_name(&safe);
     fs::create_dir_all(dest_dir)?;
     let dest = dest_dir.join(&safe);
     if !is_under(&dest, dest_dir) {
@@ -830,7 +888,7 @@ pub fn download_asset(
     } else if checksum_listed {
         checksum_state = "unverified";
     }
-    let final_path = if extract && is_archive_name(&safe) {
+    let final_path = if should_extract && is_archive_name(&safe) {
         on_progress(&DownloadProgress {
             status: "extracting".into(),
             bytes: 0,
@@ -934,6 +992,12 @@ pub fn tool_from_download(path: &Path, owner: &str, repo: &str, description: Opt
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| repo.to_string());
     let lower = path.to_string_lossy().to_ascii_lowercase();
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    let data_file = !path.is_dir() && is_non_executable_name(&fname);
     let (kind, runtime, mode) = if lower.ends_with(".appimage") {
         (ToolKind::Appimage, Runtime::Appimage, LaunchMode::Gui)
     } else if lower.ends_with(".sh") {
@@ -941,7 +1005,7 @@ pub fn tool_from_download(path: &Path, owner: &str, repo: &str, description: Opt
     } else {
         (ToolKind::Binary, Runtime::Binary, LaunchMode::Gui)
     };
-    let launch = if path.is_dir() {
+    let launch = if path.is_dir() || data_file {
         String::new()
     } else {
         quote_path(&path.to_string_lossy())
@@ -973,6 +1037,26 @@ pub fn tool_from_download(path: &Path, owner: &str, repo: &str, description: Opt
             .to_string_lossy()
             .into_owned(),
         runtime,
+        intent: if data_file || path.is_dir() {
+            RunIntent::Inspect
+        } else {
+            RunIntent::Unknown
+        },
+        caveat: if data_file {
+            Some(
+                "This download is not a program. The latest GitHub release had no installable binary for this OS."
+                    .into(),
+            )
+        } else if path.is_dir() {
+            Some("Unpacked archive. No single binary to start — open the folder or GitHub page.".into())
+        } else {
+            None
+        },
+        plan_status: if data_file || path.is_dir() {
+            "inspect".into()
+        } else {
+            String::new()
+        },
         ..Tool::default()
     }
 }
@@ -1044,6 +1128,24 @@ mod tests {
         let app = score_asset_name("Foo.AppImage", "windows", "x86_64");
         assert!(msi >= exe);
         assert!(msi > app);
+    }
+
+    #[test]
+    fn json_catalog_is_not_installable() {
+        assert!(is_metadata_name("feature-catalog.json"));
+        assert!(is_non_executable_name("feature-catalog.json"));
+        assert!(score_asset_name("feature-catalog.json", "linux", "x86_64") < 0);
+        let app = score_asset_name("tool.AppImage", "linux", "x86_64");
+        assert!(app > 0);
+        assert!(app > score_asset_name("latest.json", "linux", "x86_64"));
+        let t = tool_from_download(
+            Path::new("/tmp/feature-catalog.json"),
+            "acme",
+            "popular",
+            None,
+        );
+        assert!(t.launch_command.is_empty());
+        assert_eq!(t.plan_status, "inspect");
     }
 
     #[test]
