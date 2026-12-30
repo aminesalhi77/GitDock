@@ -106,6 +106,11 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Config backup/`export_public` JSON has no token
 - [ ] Two clones of the same origin show `N clones`; a README that only mentions the repo does not
 - [ ] Tag `v0.3.0` release workflow builds Linux pacman, macOS app/dmg, Windows msi/nsis
+- [ ] Startup intro plays about 9 s on every launch, then the mark lands on the sidebar icon (same pixels)
+- [ ] Settings > Appearance > "Skip startup animation" stops the intro on the next launch; unchecking brings it back
+- [ ] "Preview intro" plays the intro once even when skip is checked
+- [ ] Discover search: the window keeps repainting while GitHub is slow, the spinner shows a "Still waiting" note after 8 s, and a stalled request fails within about 30 s
+- [ ] Discover install: `git clone --depth 1` finishes for a large repo, and a stalled clone fails with "clone stalled" after 2 minutes instead of hanging
 - [ ] All view is GitHub-only by default; Local / Settings “Show non-GitHub local tools” reveals the rest without a new IPC command
 - [ ] Repo with `assets/icon.png` shows that image after a short shimmer; repo with no icon shows a language glyph (never letters) and never a broken `[?]` image
 - [ ] Icon endpoint refuses paths outside the tool tree and secret dotdirs
