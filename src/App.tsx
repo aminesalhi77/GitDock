@@ -99,6 +99,7 @@ export default function App() {
   const [discoverChip, setDiscoverChip] = useState("all");
   const [discoverBusy, setDiscoverBusy] = useState(false);
   const [discoverTried, setDiscoverTried] = useState(false);
+  const [discoverSlow, setDiscoverSlow] = useState(false);
   const [rateText, setRateText] = useState("");
   const [dl, setDl] = useState<DownloadProgress | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; tool: Tool } | null>(null);
@@ -327,8 +328,10 @@ export default function App() {
     const started = Date.now();
     const seq = ++discoverSeq.current;
     setDiscoverBusy(true);
+    setDiscoverSlow(false);
     setDiscoverHits([]);
     setSelectedDiscover(null);
+    const slowTimer = window.setTimeout(() => setDiscoverSlow(true), 8000);
     try {
       const rows = await ipc.discoverSearch(discoverQ, cat);
       const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -345,7 +348,11 @@ export default function App() {
       if (err.status === 429) setRateText(err.message);
       else showError(err.message);
     } finally {
-      if (seq === discoverSeq.current) setDiscoverBusy(false);
+      window.clearTimeout(slowTimer);
+      if (seq === discoverSeq.current) {
+        setDiscoverBusy(false);
+        setDiscoverSlow(false);
+      }
     }
   }
 
@@ -360,10 +367,32 @@ export default function App() {
         extract: false,
       });
       toast("Cloning…");
-      for (let i = 0; i < 1500; i += 1) {
-        const p = await ipc.downloadProgress();
-        setDl(p);
-        if (p.status === "done" || p.status === "error" || p.status === "cancelled") break;
+      // No fixed poll cap: a big clone can take longer than any guess. Stop on a
+      // terminal status, or when progress has frozen for 5 minutes or polls keep failing.
+      let lastKey = "";
+      let lastChange = Date.now();
+      let failures = 0;
+      for (;;) {
+        try {
+          const p = await ipc.downloadProgress();
+          failures = 0;
+          setDl(p);
+          if (p.status === "done" || p.status === "error" || p.status === "cancelled") break;
+          const key = `${p.status}:${p.bytes}:${p.message}`;
+          if (key !== lastKey) {
+            lastKey = key;
+            lastChange = Date.now();
+          } else if (Date.now() - lastChange > 5 * 60_000) {
+            showError("The download stopped responding. Cancel it and try again.");
+            break;
+          }
+        } catch {
+          failures += 1;
+          if (failures >= 10) {
+            showError("Lost contact with the download. Check the download folder, then retry.");
+            break;
+          }
+        }
         await new Promise((r) => setTimeout(r, 200));
       }
       await loadTools();
@@ -688,6 +717,7 @@ export default function App() {
                   <div className="mb-3 flex items-center gap-2 text-sm text-[var(--muted)]">
                     <Loader2 className="h-4 w-4 spin text-[var(--accent)]" />
                     Searching GitHub…
+                    {discoverSlow ? " Still waiting. GitHub or your network is slow; it will fail with a message if it can't connect." : null}
                   </div>
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
                     {Array.from({ length: 8 }).map((_, i) => (

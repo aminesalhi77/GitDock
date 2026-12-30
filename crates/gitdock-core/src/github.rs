@@ -97,7 +97,7 @@ fn curl_github(url: &str, token: Option<&str>, extra: &[&str]) -> Result<CurlBod
         "--connect-timeout".into(),
         "10".into(),
         "--max-time".into(),
-        "25".into(),
+        "15".into(),
         "-w".into(),
         "\nGITDOCK_HTTP:%{http_code}".into(),
     ];

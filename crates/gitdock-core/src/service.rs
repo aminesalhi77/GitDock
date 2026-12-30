@@ -27,6 +27,17 @@ use crate::launch::{
 use crate::time::now_unix;
 use crate::tool::{mark_duplicates, LaunchMode, Tool, ToolKind};
 
+/// Resets the download-busy flag when dropped (normal exit or panic).
+struct BusyReset<'a>(&'a Mutex<bool>);
+
+impl Drop for BusyReset<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = self.0.lock() {
+            *busy = false;
+        }
+    }
+}
+
 const DISCOVER_CACHE_SECS: u64 = 180;
 const AVATAR_CACHE_SECS: u64 = 3600;
 
@@ -623,6 +634,9 @@ impl AppState {
         let token = self.github_token();
         let st = Arc::clone(self);
         thread::spawn(move || {
+            // Clears the busy flag however this worker ends, including a panic,
+            // so one failed clone can never block every later download.
+            let _busy = BusyReset(&st.download_busy);
             let result = clone_github_repo(
                 &owner,
                 &repo,
@@ -635,6 +649,14 @@ impl AppState {
             );
             match result {
                 Ok(path) => {
+                    *st.download.lock().unwrap() = DownloadProgress {
+                        status: "indexing".into(),
+                        bytes: 0,
+                        total: 0,
+                        message: format!("Indexing {owner}/{repo}…"),
+                        path: Some(path.to_string_lossy().into_owned()),
+                        checksum: String::new(),
+                    };
                     let mut tools = {
                         let opts = ScanOptions {
                             roots: vec![path.clone()],
@@ -681,7 +703,6 @@ impl AppState {
                     }
                 }
             }
-            *st.download_busy.lock().unwrap() = false;
         });
         Ok(())
     }
