@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            bundles: deb,rpm,pacman,appimage
+            bundles: pacman
           - os: macos-latest
             bundles: app,dmg
           - os: windows-latest
@@ -67,6 +67,6 @@ jobs:
           args: --bundles ${{ matrix.bundles }}
           tagName: ${{ github.ref_name }}
           releaseName: GitDock ${{ github.ref_name }}
-          releaseBody: GitDock 0.1.0 native installers for Linux (deb, rpm, pacman, AppImage), macOS (app, dmg), and Windows (msi, nsis).
+          releaseBody: GitDock ${{ github.ref_name }}. Linux pacman package, macOS (app, dmg), and Windows (msi, nsis).
           releaseDraft: true
           prerelease: false

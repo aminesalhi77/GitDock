@@ -8,7 +8,7 @@ Tauri was chosen over egui because the existing icon-grid CSS already met the vi
 
 Linux linking needs WebKitGTK 4.1. See `BUILD_LOCALLY.md`. This sandbox cannot `apt-get` or reach crates.io, so `npx tauri build` is not run here; GitHub Actions and the developer machine are the intended compile hosts.
 
-Pacman is a first-class `tauri-cli` 2.13 bundle target (`deb`, `rpm`, `pacman`, `appimage` on Linux).
+Linux ships the `pacman` bundle only. `deb`, `rpm`, and `appimage` are deliberately not built.
 
 ## Crate budget and vendoring
 
@@ -76,7 +76,7 @@ Archive extract lists members first and rejects zip-slip, absolute paths, drive 
 
 Clone badges count only high-confidence git origins that share owner/repo. README/manifest GitHub URLs must match the directory name (or be the sole URL); noisy multi-repo READMEs are ignored so forks, mirrors, and vendored mentions do not look like extra clones.
 
-Desktop package version is `0.2.0` in `package.json` and `src-tauri/tauri.conf.json`. Library crate manifests may still read `0.1.0`.
+Desktop package version is `0.3.0` in `package.json` and `src-tauri/tauri.conf.json`. Every manifest (`package.json`, `tauri.conf.json`, Cargo workspace and app crates) and the UI version string read `0.3.0`.
 
 ## GitHub-only launcher and repo icons (Phase 21)
 

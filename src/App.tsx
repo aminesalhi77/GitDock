@@ -35,7 +35,7 @@ import { ACCENTS, RUNTIME_LABEL, SKINS, type AppConfig, type DiscoverRepo, type 
 import { cn } from "@/lib/utils";
 import gitdockLogo from "@/assets/gitdock-logo.png";
 
-const BUILD = "0.2.1";
+const BUILD = "0.3.0";
 
 type Pane = "grid" | "discover" | "settings";
 type Filter = "all" | "ready" | "cli" | "gui" | "repos" | "needs-setup" | "docs" | "untrusted" | "favorites";

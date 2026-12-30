@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.2.0-c45c26?style=flat-square" alt="0.2.0">
-  <img src="https://img.shields.io/badge/linux-deb%20%7C%20rpm%20%7C%20pacman%20%7C%20AppImage-2f6f4e?style=flat-square" alt="Linux">
+  <img src="https://img.shields.io/badge/version-0.3.0-c45c26?style=flat-square" alt="0.2.0">
+  <img src="https://img.shields.io/badge/linux-pacman-2f6f4e?style=flat-square" alt="Linux">
   <img src="https://img.shields.io/badge/macOS-app%20%7C%20dmg-4a5560?style=flat-square" alt="macOS">
   <img src="https://img.shields.io/badge/windows-msi%20%7C%20nsis-1f6f8b?style=flat-square" alt="Windows">
   <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-575148?style=flat-square" alt="License">
@@ -70,15 +70,12 @@ npm install
 npm run tauri build
 ```
 
-Installers land in `src-tauri/target/release/bundle/` (`.deb`, `.rpm`, AppImage). Debian 12 / Ubuntu 22.04 ship WebKitGTK **4.0** — Tauri v2 needs **4.1**.
+The Linux build produces the **pacman** bundle only (`src-tauri/target/release/bundle/pacman/`). `.deb`, `.rpm`, and AppImage are not built. Debian 12 / Ubuntu 22.04 ship WebKitGTK **4.0** — Tauri v2 needs **4.1**.
 
-Then:
+Run the binary directly:
 
 ```sh
-sudo dpkg -i src-tauri/target/release/bundle/deb/GitDock_*.deb
-# or
-chmod +x src-tauri/target/release/bundle/appimage/GitDock_*.AppImage
-./src-tauri/target/release/bundle/appimage/GitDock_*.AppImage
+./src-tauri/target/release/gitdock-app
 ```
 
 ### Linux — Fedora
@@ -325,5 +322,5 @@ MIT OR Apache-2.0. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE](LICENSE).
 <p align="center">
   <img src="media/gitdock-logo.png" width="40" alt="">
   <br>
-  <sub>GitDock 0.2.0 · local GitHub tools, docked.</sub>
+  <sub>GitDock 0.3.0 · local GitHub tools, docked.</sub>
 </p>

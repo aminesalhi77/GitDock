@@ -1,6 +1,6 @@
 [package]
 name = "gitdock-app"
-version = "0.1.0"
+version = "0.3.0"
 description = "GitDock desktop launcher"
 authors = ["GitDock Contributors"]
 edition = "2021"
