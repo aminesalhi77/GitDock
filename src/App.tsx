@@ -28,7 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ToolIcon } from "@/components/ToolIcon";
 import { ipc, IpcError } from "@/lib/ipc";
-import { actionPreview, canLaunch, cleanDesc, pickDiscoverAsset, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
+import { actionPreview, cleanDesc, downloadPercent, formatBytes, pickDiscoverAsset, planStatus, runtimeInstallCommand, statusLabel } from "@/lib/text";
 import { applyAccent, applyTheme, cycleTheme, persistView, readAccent, readTheme, readView } from "@/lib/theme";
 import { ACCENTS, RUNTIME_LABEL, type AppConfig, type DiscoverRepo, type DownloadProgress, type ScanStatus, type Tool } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -91,6 +91,8 @@ export default function App() {
   const [discoverQ, setDiscoverQ] = useState("");
   const [discoverHits, setDiscoverHits] = useState<DiscoverRepo[]>([]);
   const [selectedDiscover, setSelectedDiscover] = useState<DiscoverRepo | null>(null);
+  const [detailOn, setDetailOn] = useState(false);
+  const [slideIn, setSlideIn] = useState(false);
   const [discoverChip, setDiscoverChip] = useState("all");
   const [rateText, setRateText] = useState("");
   const [dl, setDl] = useState<DownloadProgress | null>(null);
@@ -233,10 +235,33 @@ export default function App() {
     }
   }
 
+  const detailWanted = (pane === "grid" && !!selected) || (pane === "discover" && !!selectedDiscover);
+  useEffect(() => {
+    if (detailWanted) {
+      setDetailOn(true);
+      const id = window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => setSlideIn(true));
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+    setSlideIn(false);
+    const t = window.setTimeout(() => setDetailOn(false), 480);
+    return () => window.clearTimeout(t);
+  }, [detailWanted]);
+
+  useEffect(() => {
+    const active = dl && !["idle", "done", "error", "cancelled"].includes(dl.status || "");
+    if (!active) return;
+    const id = window.setInterval(() => {
+      ipc.downloadProgress().then(setDl).catch(() => {});
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [dl?.status]);
+
   async function tryLaunch(tool: Tool) {
     try {
       await ipc.launchTool(tool.id, false);
-      toast(canLaunch(tool) ? `Launched ${tool.name}` : tool.caveat || `Opened ${tool.name}`);
+      toast(`Started ${tool.name}`);
     } catch (err) {
       const e = err as IpcError;
       if (e.status === 403) {
@@ -321,11 +346,11 @@ export default function App() {
         throw new Error("No installable release for this repository");
       }
       toast("Download started");
-      for (let i = 0; i < 80; i += 1) {
+      for (let i = 0; i < 1500; i += 1) {
         const p = await ipc.downloadProgress();
         setDl(p);
         if (p.status === "done" || p.status === "error" || p.status === "cancelled") break;
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 200));
       }
       await loadTools();
     } catch (e) {
@@ -478,7 +503,7 @@ export default function App() {
                     <article
                       key={tool.id}
                       style={{ ["--stagger" as string]: i }}
-                      className={cn("rise-in flex cursor-pointer items-center gap-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-3 transition-transform hover:-translate-y-0.5", selected?.id === tool.id && "border-[var(--accent)]")}
+                      className={cn("rise-in flex cursor-pointer items-center gap-3 rounded-gd border border-[var(--border)] bg-[var(--card)] p-3 transition-transform duration-300 ease-gd hover:-translate-y-0.5", selected?.id === tool.id && "border-[var(--accent)]")}
                       onClick={() => setSelected(tool)}
                       onDoubleClick={() => tryLaunch(tool)}
                       onContextMenu={(e) => {
@@ -511,7 +536,7 @@ export default function App() {
                         key={tool.id}
                         style={{ ["--stagger" as string]: i }}
                         title="Click for details · double-click to launch"
-                        className={cn("rise-in flex min-h-[196px] cursor-pointer flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform hover:-translate-y-[3px]", selected?.id === tool.id && "border-[var(--accent)]")}
+                        className={cn("rise-in flex min-h-[196px] cursor-pointer flex-col gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform duration-300 ease-gd hover:-translate-y-[3px]", selected?.id === tool.id && "border-[var(--accent)]")}
                         onClick={() => setSelected(tool)}
                         onDoubleClick={() => tryLaunch(tool)}
                         onContextMenu={(e) => {
@@ -587,12 +612,7 @@ export default function App() {
                 ))}
               </div>
               {rateText ? <div className="mt-3 rounded-gd bg-[var(--accent-soft)] p-2 text-sm">{rateText}</div> : null}
-              {dl && dl.status !== "idle" ? (
-                <div className="mt-3 rounded-gd border border-[var(--border)] p-3 text-sm">
-                  <div>{dl.message}</div>
-                  <Button variant="ghost" size="sm" className="mt-2" onClick={() => ipc.cancelDownload()}>Cancel</Button>
-                </div>
-              ) : null}
+              <DownloadBar progress={dl} onCancel={() => ipc.cancelDownload()} />
               <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
                 {discoverHits.map((repo) => {
                   const blurb = cleanDesc(repo.description);
@@ -601,7 +621,7 @@ export default function App() {
                     <article
                       key={`${repo.owner}/${repo.repo}`}
                       className={cn(
-                        "rise-in cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform hover:-translate-y-[3px]",
+                        "rise-in cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 transition-transform duration-300 ease-gd hover:-translate-y-[3px]",
                         selectedDiscover?.owner === repo.owner && selectedDiscover?.repo === repo.repo && "border-[var(--accent)]",
                       )}
                       onClick={() => setSelectedDiscover(repo)}
@@ -668,18 +688,18 @@ export default function App() {
             </div>
             <aside
               className={cn(
-                "h-full shrink-0 overflow-hidden border-l border-[var(--border)] bg-[var(--card)] transition-[transform,opacity] duration-200 ease-gd",
-                (pane === "grid" && selected) || (pane === "discover" && selectedDiscover)
-                  ? "translate-x-0 opacity-100"
-                  : "pointer-events-none w-0 translate-x-3 opacity-0 border-transparent",
+                "h-full shrink-0 overflow-hidden border-l bg-[var(--card)]",
+                detailOn ? "border-[var(--border)]" : "border-transparent",
               )}
-              style={
-                (pane === "grid" && selected) || (pane === "discover" && selectedDiscover)
-                  ? { width: "var(--detail-w)" }
-                  : undefined
-              }
+              style={{ width: detailOn ? "var(--detail-w)" : 0 }}
             >
-              <div className="h-full overflow-auto p-4" style={{ minWidth: "var(--detail-w)" }}>
+              <div
+                className={cn(
+                  "detail-slide h-full overflow-auto p-4",
+                  slideIn ? "translate-x-0 opacity-100" : "translate-x-full opacity-0",
+                )}
+                style={{ width: "var(--detail-w)" }}
+              >
                 {pane === "grid" && selected ? (
                   <Detail
                     tool={selected}
@@ -735,6 +755,7 @@ export default function App() {
                   <DiscoverDetail
                     repo={selectedDiscover}
                     local={allTools.find((t) => t.github_owner === selectedDiscover.owner && t.github_repo === selectedDiscover.repo)}
+                    progress={dl}
                     onBack={() => setSelectedDiscover(null)}
                     onStart={() => {
                       const t = allTools.find((x) => x.github_owner === selectedDiscover.owner && x.github_repo === selectedDiscover.repo);
@@ -942,11 +963,35 @@ function Detail({
   );
 }
 
+function DownloadBar({ progress, onCancel }: { progress: DownloadProgress | null; onCancel: () => void }) {
+  if (!progress || progress.status === "idle") return null;
+  const pct = downloadPercent(progress.bytes || 0, progress.total || 0);
+  const busy = !["done", "error", "cancelled"].includes(progress.status);
+  return (
+    <div className="mt-3 rounded-gd border border-[var(--border)] p-3 text-sm">
+      <div className="font-medium">{progress.status === "downloading" ? "Downloading" : progress.status}</div>
+      <div className="mt-1 text-xs text-[var(--muted)]">
+        {formatBytes(progress.bytes || 0)}
+        {progress.total ? ` / ${formatBytes(progress.total)}` : ""}
+        {pct != null ? ` · ${pct}%` : ""}
+      </div>
+      <div className="dl-bar mt-2">
+        <span style={{ transform: `scaleX(${(pct ?? (busy ? 8 : 100)) / 100})` }} />
+      </div>
+      {progress.message ? <div className="mt-2 text-xs text-[var(--muted)]">{progress.message}</div> : null}
+      {busy ? (
+        <Button variant="ghost" size="sm" className="mt-2" onClick={onCancel}>Cancel</Button>
+      ) : null}
+    </div>
+  );
+}
+
 function DiscoverDetail({
-  repo, local, onBack, onStart, onView, onFork, onReadme, onInstall,
+  repo, local, progress, onBack, onStart, onView, onFork, onReadme, onInstall,
 }: {
   repo: DiscoverRepo;
   local?: Tool;
+  progress: DownloadProgress | null;
   onBack: () => void;
   onStart: () => void;
   onView: () => void;
@@ -973,6 +1018,7 @@ function DiscoverDetail({
       <p className="mt-3 font-mono text-xs text-[var(--muted)]">
         Install downloads the release built for this OS. Nothing is executed until you press Start.
       </p>
+      <DownloadBar progress={progress} onCancel={() => ipc.cancelDownload()} />
     </div>
   );
 }

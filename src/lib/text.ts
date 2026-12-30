@@ -94,6 +94,18 @@ export function runtimeInstallCommand(need: string, os = hostOs()): string {
   return table[key]?.[os] || "";
 }
 
+export function formatBytes(n: number): string {
+  const v = Math.max(0, Number(n) || 0);
+  if (v < 1024) return `${Math.round(v)} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function downloadPercent(bytes: number, total: number): number | null {
+  if (!total || total <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((bytes / total) * 100)));
+}
+
 export function pickDiscoverAsset<T extends { recommended?: boolean; is_checksum?: boolean; score?: number }>(
   assets: T[] | null | undefined,
 ): T | undefined {
