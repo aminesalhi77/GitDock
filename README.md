@@ -113,11 +113,11 @@ npm install
 npm run tauri build
 ```
 
-Pacman and AppImage bundles are first-class. `deb` is not produced on Arch.
+CachyOS / Arch: `npm run tauri build` makes a **pacman** package only.
 
 ```sh
-npx tauri build --bundles pacman,appimage,deb,rpm
-sudo pacman -U src-tauri/target/release/bundle/pacman/GitDock-*.pkg.tar.zst
+cd src-tauri/target/release/bundle/pacman
+makepkg -si
 ```
 
 ### macOS
