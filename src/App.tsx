@@ -260,15 +260,6 @@ export default function App() {
     setSlideIn(false);
   }, [detailWanted]);
 
-  useEffect(() => {
-    const active = dl && !["idle", "done", "error", "cancelled"].includes(dl.status || "");
-    if (!active) return;
-    const id = window.setInterval(() => {
-      ipc.downloadProgress().then(setDl).catch(() => {});
-    }, 200);
-    return () => window.clearInterval(id);
-  }, [dl?.status]);
-
   // Show trending repos whenever Discover is open with no search text, and when a category
   // chip changes in that state. A search that already ran keeps its results.
   useEffect(() => {
