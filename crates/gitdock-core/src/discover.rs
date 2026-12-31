@@ -1243,7 +1243,7 @@ pub fn clone_github_repo(
         path: Some(dest_s.clone()),
         checksum: String::new(),
     });
-    let first = run_clone(&git, &url, &dest, owner, repo, token, cancel, false, &mut on_progress);
+    let first = run_clone(git, &url, &dest, owner, repo, token, cancel, false, &mut on_progress);
     if let Err(first_err) = first {
         if cancel.load(Ordering::SeqCst) {
             return Err(first_err);
@@ -1256,7 +1256,7 @@ pub fn clone_github_repo(
             path: Some(dest_s.clone()),
             checksum: String::new(),
         });
-        run_clone(&git, &url, &dest, owner, repo, token, cancel, true, &mut on_progress)?;
+        run_clone(git, &url, &dest, owner, repo, token, cancel, true, &mut on_progress)?;
     }
     if !dest.join(".git").exists() {
         let _ = fs::remove_dir_all(&dest);
