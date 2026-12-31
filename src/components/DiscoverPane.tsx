@@ -16,11 +16,14 @@ export function DownloadBar({ progress, onCancel }: { progress: DownloadProgress
   return (
     <div className="mt-3 rounded-gd border border-[var(--border)] p-3 text-sm">
       <div className="font-medium">{progress.status === "downloading" ? "Downloading" : progress.status === "cloning" ? "Cloning" : progress.status}</div>
-      <div className="mt-1 text-xs text-[var(--muted)]">
-        {formatBytes(progress.bytes || 0)}
-        {progress.total ? ` / ${formatBytes(progress.total)}` : ""}
-        {pct != null ? ` · ${pct}%` : ""}
-      </div>
+      {/* A clone reports object or file counts, not bytes; its message says which. */}
+      {progress.status === "cloning" ? null : (
+        <div className="mt-1 text-xs text-[var(--muted)]">
+          {formatBytes(progress.bytes || 0)}
+          {progress.total ? ` / ${formatBytes(progress.total)}` : ""}
+          {pct != null ? ` · ${pct}%` : ""}
+        </div>
+      )}
       <div className="dl-bar mt-2">
         <span style={{ transform: `scaleX(${(pct ?? (busy ? 8 : 100)) / 100})` }} />
       </div>
