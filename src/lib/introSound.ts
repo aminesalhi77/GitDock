@@ -213,80 +213,135 @@ export function introCues(): IntroCue[] {
   return cues;
 }
 
-/**
- * Schedule the intro on `out`. `startAt` is the AudioContext time of picture time zero, and
- * `elapsedMs` is how far into the picture we already are. Cues that have already passed are
- * skipped, so a late start (after a click that unlocks audio) stays in sync with the picture.
- */
-export function scheduleIntroSound(ctx: BaseAudioContext, out: Out, startAt: number, elapsedMs = 0) {
-  for (const cue of introCues()) {
-    if (cue.at < elapsedMs) continue;
-    cue.play(ctx, out, startAt + (cue.at - elapsedMs) / 1000);
+/** Length of the rendered intro: the picture plus the final bell's tail. */
+export const INTRO_SOUND_SECONDS = (INTRO_MS + TAIL_MS) / 1000;
+const RENDER_RATE = 44100;
+
+/** Schedule every cue on `out`. `startAt` is the context time of picture time zero. */
+export function scheduleIntroSound(ctx: BaseAudioContext, out: Out, startAt: number) {
+  for (const cue of introCues()) cue.play(ctx, out, startAt + cue.at / 1000);
+}
+
+/** Render the whole intro offline to 16-bit mono PCM WAV. Rendering needs no user gesture. */
+export async function renderIntroWav(): Promise<Blob> {
+  const off = new OfflineAudioContext(1, Math.ceil(INTRO_SOUND_SECONDS * RENDER_RATE), RENDER_RATE);
+  const master = off.createGain();
+  master.gain.value = MASTER_GAIN;
+  const limiter = off.createDynamicsCompressor();
+  master.connect(limiter).connect(off.destination);
+  scheduleIntroSound(off, master, 0);
+  const buf = await off.startRendering();
+  return encodeWav(buf.getChannelData(0), buf.sampleRate);
+}
+
+function encodeWav(samples: Float32Array, rate: number): Blob {
+  const dataBytes = samples.length * 2;
+  const view = new DataView(new ArrayBuffer(44 + dataBytes));
+  const text = (at: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i));
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM header size
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, dataBytes, true);
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
   }
+  return new Blob([view.buffer], { type: "audio/wav" });
+}
+
+// Rendered once per session; StrictMode's double effect and replays reuse it.
+let rendered: Promise<Blob> | null = null;
+function introWav(): Promise<Blob> {
+  if (!rendered) {
+    rendered = renderIntroWav().catch((err) => {
+      rendered = null;
+      throw err;
+    });
+  }
+  return rendered;
 }
 
 export type IntroSoundHandle = { stop: () => void };
 
+const UNLOCK_EVENTS = ["pointerdown", "keydown", "touchend"] as const;
+
 /**
- * Start the intro sound with the picture. Returns null if Web Audio is unavailable.
- * Webviews may block audio until the user interacts. The context then stays suspended, and
- * the first click or key press resumes it. Cues that have already passed are skipped.
+ * Play the intro sound with the picture. The sound is a pre-rendered WAV in an <audio>
+ * element, so it does not depend on a Web Audio context being unlocked. The playback
+ * position is set to how far the picture already is, so the sound stays in sync even
+ * if rendering took a moment. If the webview still blocks playback, the first click or
+ * key press starts it. Returns null if audio is unavailable.
  */
 export function startIntroSound(): IntroSoundHandle | null {
-  const Ctor: typeof AudioContext | undefined =
-    typeof window !== "undefined" ? window.AudioContext || (window as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext : undefined;
-  if (!Ctor) return null;
-  let ctx: AudioContext;
-  try {
-    ctx = new Ctor();
-  } catch {
-    return null;
-  }
+  if (typeof Audio === "undefined" || typeof OfflineAudioContext === "undefined") return null;
   const began = performance.now();
-  let scheduled = false;
-  let closed = false;
+  const elapsed = () => (performance.now() - began) / 1000;
+  let stopped = false;
+  let started = false;
+  let audio: HTMLAudioElement | null = null;
+  let url: string | null = null;
 
-  const schedule = () => {
-    if (scheduled || closed) return;
-    scheduled = true;
-    unlisten();
-    const master = ctx.createGain();
-    master.gain.value = MASTER_GAIN;
-    const limiter = ctx.createDynamicsCompressor();
-    master.connect(limiter).connect(ctx.destination);
-    const elapsed = performance.now() - began;
-    if (elapsed >= INTRO_MS) return;
-    scheduleIntroSound(ctx, master, ctx.currentTime + 0.05, elapsed);
+  const cleanup = () => {
+    audio?.pause();
+    if (url) URL.revokeObjectURL(url);
+    url = null;
+    audio = null;
   };
 
-  const resume = () => {
-    if (scheduled || closed) return;
-    void ctx.resume().then(() => {
-      if (ctx.state === "running") schedule();
-    }, () => {});
-  };
-
-  const UNLOCK_EVENTS = ["pointerdown", "keydown", "touchend"] as const;
   const unlisten = () => {
-    for (const ev of UNLOCK_EVENTS) window.removeEventListener(ev, resume, true);
+    for (const ev of UNLOCK_EVENTS) window.removeEventListener(ev, tryStart, true);
   };
 
-  if (ctx.state === "running") {
-    schedule();
-  } else {
-    for (const ev of UNLOCK_EVENTS) window.addEventListener(ev, resume, true);
-    resume();
+  function tryStart() {
+    if (stopped || started || !audio) return;
+    const at = elapsed();
+    if (at >= INTRO_SOUND_SECONDS) return;
+    audio.currentTime = at;
+    audio.play().then(
+      () => {
+        started = true;
+        unlisten();
+      },
+      () => {
+        // Blocked until a user gesture. Keep listening for one.
+      },
+    );
   }
+
+  introWav().then(
+    (blob) => {
+      if (stopped) return;
+      url = URL.createObjectURL(blob);
+      audio = new Audio(url);
+      audio.preload = "auto";
+      audio.addEventListener("loadedmetadata", tryStart, { once: true });
+      audio.addEventListener("ended", cleanup, { once: true });
+      for (const ev of UNLOCK_EVENTS) window.addEventListener(ev, tryStart, true);
+      audio.load();
+    },
+    () => {
+      // Rendering failed: the intro stays silent, the picture still plays.
+    },
+  );
 
   return {
     stop() {
-      // Stopped early (replay, unmount, or StrictMode's double effect): silence now.
-      // Stopped at the end: let the final bell ring out before closing.
+      stopped = true;
       unlisten();
-      closed = true;
-      const elapsed = performance.now() - began;
-      const delay = elapsed < INTRO_MS - 100 ? 0 : TAIL_MS;
-      window.setTimeout(() => void ctx.close().catch(() => {}), delay);
+      // Stopped at the end: let the final bell ring out (the file ends on its own).
+      // Stopped early (replay, unmount, StrictMode's double effect): silence now.
+      if (elapsed() < INTRO_MS - 100 || !started) cleanup();
     },
   };
 }
