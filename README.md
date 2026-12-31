@@ -152,7 +152,17 @@ Produces `.msi` and NSIS `.exe` under `src-tauri/target/release/bundle/`.
 
 ### Prebuilt binaries
 
-Push a `v*` tag to run [`.github/workflows/release.yml`](.github/workflows/release.yml) on Linux, macOS, and Windows. Grab the artifact for your OS from [Releases](https://github.com/aminesalhi77/GitDock/releases).
+Choose **x64** for Intel or AMD, or **arm64** for Apple silicon and other 64-bit ARM devices. Download the matching file from [GitHub Releases](https://github.com/aminesalhi77/GitDock/releases).
+
+| Platform | Package for each architecture |
+| --- | --- |
+| Arch Linux / CachyOS | Extract `-pacman.tar.gz`, then run `makepkg -si` in the directory containing `PKGBUILD`. Keep the inner archive alongside it. |
+| macOS | Open the `.dmg` or extract the `.app.zip`. |
+| Windows | Run either the `.msi` or the NSIS `.exe` installer. |
+
+Each release includes `SHA256SUMS.txt`. The macOS app uses an ad hoc signature and has no Apple notarization. Windows installers are unsigned. Your OS may show a warning.
+
+See [Building and publishing releases](BUILD_LOCALLY.md#building-and-publishing-releases) for manual builds and tag requirements.
 
 ### Development
 

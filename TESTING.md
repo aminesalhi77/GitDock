@@ -46,12 +46,11 @@ Covered automatically:
 On a machine with WebKitGTK (Linux), WebView2 (Windows), or WKWebView (macOS) and crates.io:
 
 ```sh
-rm -f .cargo/config.toml   # CI only: use crates.io for the Tauri graph
-npm install
-npm run tauri build -- --bundles pacman   # Linux (pacman only)
+npm ci
+npm run tauri -- build --bundles pacman -- --locked   # Linux
 ```
 
-Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest`, and `windows-latest`.
+Use a [manual workflow run](BUILD_LOCALLY.md#building-and-publishing-releases) to test packaging without publishing. Check that the six artifacts contain both architectures for each platform and that the publish job is skipped.
 
 ## Manual smoke checklist
 
@@ -98,7 +97,8 @@ Tag pushes run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest
 - [ ] Cancelled clones leave no staging folder and no partial folder in the download folder
 - [ ] `gitdock serve --bind 0.0.0.0:4781` is refused; `127.0.0.1:4781` works
 - [ ] Two clones of the same origin show `N clones`; a README that only mentions the repo does not
-- [ ] Tag `v0.3.0` release workflow builds Linux pacman, macOS app/dmg, Windows msi/nsis
+- [ ] For each of x64 and ARM64, test the pacman archive with `makepkg -si`, open the macOS app from both the ZIP and DMG, and install the Windows MSI and NSIS packages separately
+- [ ] After a version tag is pushed, download all ten packages and `SHA256SUMS.txt` into one directory and run `sha256sum -c SHA256SUMS.txt` on Linux
 - [ ] Startup intro plays about 9 s on every launch, then the mark lands on the sidebar icon (same pixels)
 - [ ] Settings > Appearance > "Skip startup animation" stops the intro on the next launch; unchecking brings it back
 - [ ] "Preview intro" plays the intro once even when skip is checked
