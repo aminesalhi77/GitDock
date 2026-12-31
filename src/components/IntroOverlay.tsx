@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ipc } from "@/lib/ipc";
+import { startIntroSound } from "@/lib/introSound";
 import {
   FINAL_START_MS,
   INTRO_MS,
@@ -143,6 +144,13 @@ export function IntroOverlay() {
     paint(0);
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
+  }, [playing, session]);
+
+  // The sound starts with the picture, on the same timeline. Silent if audio is blocked.
+  useEffect(() => {
+    if (!playing) return;
+    const sound = startIntroSound();
+    return () => sound?.stop();
   }, [playing, session]);
 
   if (!playing) return null;
