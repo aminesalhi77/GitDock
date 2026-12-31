@@ -136,6 +136,16 @@ Optional localhost UI (not the desktop app):
 
 ---
 
-## CI
+## Building and publishing releases
 
-Push a `v*` tag to run `.github/workflows/release.yml` on `ubuntu-latest`, `macos-latest`, and `windows-latest`.
+The [desktop workflow](.github/workflows/release.yml) builds x64 and ARM64 packages for Linux, macOS and Windows. Linux and macOS use native runners. Windows uses the x64 runner with Visual Studio's ARM64 cross tools. The Windows ARM64 NSIS installer runs under emulation and installs a native ARM64 app.
+
+To test a build, select **Actions → Desktop builds and releases → Run workflow** and choose a branch. Download the six artifacts from the run summary. Manual runs and pull requests that change packaging files only build and upload artifacts.
+
+To publish a release from a reviewed commit on `main`:
+
+1. Keep the app version in `src-tauri/tauri.conf.json`, the Cargo manifests and `package.json` in sync. Commit the updated lockfiles, including `src-tauri/Cargo.lock`. CI uses `npm ci` and Cargo's `--locked` flag.
+2. Tag that commit with `v` followed by the exact app version. For version `0.3.0`, run `git tag v0.3.0` and `git push origin v0.3.0` in the repository that should host the release.
+3. Check the run summary. After all six targets succeed, the publish job checks the ten files, generates `SHA256SUMS.txt` and publishes one GitHub Release. A version containing a hyphen creates a prerelease.
+
+Only the publish job receives `contents: write`. The workflow uses GitHub's built-in token. It needs no personal access token or signing certificates.
