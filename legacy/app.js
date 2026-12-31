@@ -1331,7 +1331,8 @@ async function pollDownload() {
       if (!bar) return;
       bar.classList.remove("hidden");
       msg.textContent = p.message || p.status || "";
-      bytes.textContent = p.bytes ? formatBytes(p.bytes) : "";
+      // A clone reports object or file counts (its message says which), not bytes.
+      bytes.textContent = p.bytes && p.status !== "cloning" ? formatBytes(p.bytes) : "";
       const cs = p.checksum || "";
       const csEl = document.getElementById("dlChecksum");
       if (csEl) {

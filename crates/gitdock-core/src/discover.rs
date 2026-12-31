@@ -1192,27 +1192,55 @@ pub fn clone_destination(parent: &Path, repo: &str) -> Result<PathBuf> {
     Ok(dest)
 }
 
-/// Parse `git clone --progress` stderr (`Receiving objects: 45% (45/100)`).
-pub fn parse_git_progress(text: &str) -> Option<(u64, u64)> {
+/// One reading from `git clone --progress`. `current` and `total` count objects while
+/// receiving or resolving, and files while checking out (`Updating files`). They are not
+/// bytes: git does not print byte counts when its stderr is a pipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitProgress {
+    pub phase: &'static str,
+    pub unit: &'static str,
+    pub current: u64,
+    pub total: u64,
+}
+
+/// Parse the most recent `git clone --progress` line, e.g. `Receiving objects:   1% (92/9148)`.
+pub fn parse_git_progress(text: &str) -> Option<GitProgress> {
     let mut best = None;
     for raw in text.split(['\r', '\n']) {
         let line = raw.trim();
-        if !line.contains("Receiving objects:") && !line.contains("Resolving deltas:") {
+        let (phase, unit) = if line.starts_with("Receiving objects:") {
+            ("Receiving objects", "objects")
+        } else if line.starts_with("Resolving deltas:") {
+            ("Resolving deltas", "objects")
+        } else if line.starts_with("Updating files:") {
+            ("Updating files", "files")
+        } else {
             continue;
-        }
-        let start = line.rfind('(')?;
-        let end = line.rfind(')')?;
+        };
+        let (Some(start), Some(end)) = (line.rfind('('), line.rfind(')')) else {
+            continue;
+        };
         if end <= start {
             continue;
         }
         let inside = &line[start + 1..end];
         let mut parts = inside.split('/');
-        let a = parts.next()?.replace(',', "");
-        let b = parts.next()?.replace(',', "");
-        let cur: u64 = a.trim().parse().ok()?;
-        let tot: u64 = b.trim().parse().ok()?;
-        if tot > 0 {
-            best = Some((cur, tot));
+        let (Some(a), Some(b)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(current), Ok(total)) = (
+            a.replace(',', "").trim().parse::<u64>(),
+            b.replace(',', "").trim().parse::<u64>(),
+        ) else {
+            continue;
+        };
+        if total > 0 {
+            best = Some(GitProgress {
+                phase,
+                unit,
+                current,
+                total,
+            });
         }
     }
     best
@@ -1320,7 +1348,7 @@ pub fn clone_github_repo(
         path: Some(dest_s.clone()),
         checksum: String::new(),
     });
-    let first = run_clone(git, &url, &staging, owner, repo, token, cancel, false, &mut on_progress);
+    let first = run_clone(git, &url, &staging, token, cancel, false, &mut on_progress);
     if let Err(first_err) = first {
         if cancel.load(Ordering::SeqCst) || clone_failure_is_permanent(first_err.message()) {
             return Err(first_err);
@@ -1333,7 +1361,7 @@ pub fn clone_github_repo(
             path: Some(dest_s.clone()),
             checksum: String::new(),
         });
-        run_clone(git, &url, &staging, owner, repo, token, cancel, true, &mut on_progress)?;
+        run_clone(git, &url, &staging, token, cancel, true, &mut on_progress)?;
     }
     if !staging.join(".git").exists() {
         let _ = fs::remove_dir_all(&staging);
@@ -1386,8 +1414,6 @@ fn run_clone(
     git: &str,
     url: &str,
     dest: &Path,
-    owner: &str,
-    repo: &str,
     token: Option<&str>,
     cancel: &AtomicBool,
     http1: bool,
@@ -1445,12 +1471,16 @@ fn run_clone(
                 }
                 log = log[cut..].to_string();
             }
-            if let Some((bytes, total)) = parse_git_progress(&log) {
+            if let Some(p) = parse_git_progress(&log) {
+                let pct = p.current * 100 / p.total;
                 on_progress(&DownloadProgress {
                     status: "cloning".into(),
-                    bytes,
-                    total,
-                    message: format!("Cloning {owner}/{repo}"),
+                    bytes: p.current,
+                    total: p.total,
+                    message: format!(
+                        "{} {pct}% · {} of {} {}",
+                        p.phase, p.current, p.total, p.unit
+                    ),
                     path: Some(dest_s.clone()),
                     checksum: String::new(),
                 });
@@ -1519,8 +1549,27 @@ mod tests {
     #[test]
     fn git_progress_parses_receiving_objects() {
         let s = "Cloning into 'ripgrep'...\rReceiving objects:  45% (45/100), 1.20 MiB\rReceiving objects: 100% (100/100), done.\n";
-        assert_eq!(parse_git_progress(s), Some((100, 100)));
+        let p = parse_git_progress(s).unwrap();
+        assert_eq!((p.phase, p.unit, p.current, p.total), ("Receiving objects", "objects", 100, 100));
         assert_eq!(parse_git_progress("hello"), None);
+    }
+
+    #[test]
+    fn git_progress_reports_the_checkout_phase_last() {
+        // Real piped output for a shallow clone: receiving, then checkout. The latest wins.
+        let s = "Receiving objects:   1% (92/9148)\rReceiving objects: 100% (9148/9148), done.\n\
+                 Resolving deltas: 100% (538/538), done.\n\
+                 Updating files:  40% (3317/8288)\r";
+        let p = parse_git_progress(s).unwrap();
+        assert_eq!((p.phase, p.unit, p.current, p.total), ("Updating files", "files", 3317, 8288));
+    }
+
+    #[test]
+    fn git_progress_skips_lines_it_cannot_read() {
+        // A malformed line must not hide a good one before it.
+        let s = "Receiving objects: 50% (45/90)\rUpdating files: garbled\r";
+        let p = parse_git_progress(s).unwrap();
+        assert_eq!((p.phase, p.current, p.total), ("Receiving objects", 45, 90));
     }
 
     #[test]
