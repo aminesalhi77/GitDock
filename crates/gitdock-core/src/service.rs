@@ -696,14 +696,7 @@ impl AppState {
     pub fn cancel_download(&self) {
         self.download_cancel.lock().unwrap().store(true, Ordering::SeqCst);
         let mut p = self.download.lock().unwrap();
-        if p.status == "downloading"
-            || p.status == "verifying"
-            || p.status == "extracting"
-            || p.status == "cloning"
-        {
-            p.status = "cancelled".into();
-            p.message = "Download cancelled".into();
-        }
+        mark_cancelled(&mut p);
     }
 
     pub fn start_download(
@@ -806,20 +799,19 @@ impl AppState {
                         }
                     }
                     Err(e) => {
+                        let message = crate::error::redact_secret(e.message(), token.as_deref().unwrap_or(""));
                         let mut p = st.download.lock().unwrap();
-                        if p.status != "cancelled" {
-                            p.status = "error".into();
-                            p.message = crate::error::redact_secret(e.message(), token.as_deref().unwrap_or(""));
-                        }
+                        apply_failure(&mut p, cancel.load(Ordering::SeqCst), message);
                     }
                 }
             };
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
                 let mut p = st.download.lock().unwrap_or_else(|e| e.into_inner());
-                if p.status != "cancelled" {
-                    p.status = "error".into();
-                    p.message = "The download failed unexpectedly. Please retry.".into();
-                }
+                apply_failure(
+                    &mut p,
+                    cancel.load(Ordering::SeqCst),
+                    "The download failed unexpectedly. Please retry.".into(),
+                );
             }
         });
         Ok(())
@@ -997,6 +989,30 @@ fn enrich_github(tools: &mut [Tool]) {
     }
 }
 
+/// Show a cancel in the progress state while a download is still running.
+/// Covers `queued` too, so a cancel before git prints anything still reads `cancelled`.
+fn mark_cancelled(p: &mut DownloadProgress) {
+    if matches!(
+        p.status.as_str(),
+        "queued" | "downloading" | "verifying" | "extracting" | "cloning"
+    ) {
+        p.status = "cancelled".into();
+        p.message = "Download cancelled".into();
+    }
+}
+
+/// Final status for a download worker that ends in failure. A user cancel always
+/// wins: a late error, or a panic after cancel, must not replace `cancelled`.
+fn apply_failure(p: &mut DownloadProgress, cancelled: bool, message: String) {
+    if cancelled || p.status == "cancelled" {
+        p.status = "cancelled".into();
+        p.message = "Download cancelled".into();
+    } else {
+        p.status = "error".into();
+        p.message = message;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1006,6 +1022,47 @@ mod tests {
         assert!(fuzzy_match("GitDock", "gd"));
         assert!(fuzzy_match("hello", "hello"));
         assert!(!fuzzy_match("abc", "z"));
+    }
+
+    fn progress_with(status: &str) -> DownloadProgress {
+        DownloadProgress {
+            status: status.into(),
+            ..DownloadProgress::default()
+        }
+    }
+
+    #[test]
+    fn a_failure_after_cancel_stays_cancelled() {
+        let mut p = progress_with("cloning");
+        apply_failure(&mut p, true, "fatal: the remote end hung up".into());
+        assert_eq!(p.status, "cancelled");
+        assert_eq!(p.message, "Download cancelled");
+    }
+
+    #[test]
+    fn a_late_error_cannot_replace_a_cancel() {
+        let mut p = progress_with("cancelled");
+        apply_failure(&mut p, false, "fatal: late git error".into());
+        assert_eq!(p.status, "cancelled");
+    }
+
+    #[test]
+    fn a_real_failure_still_reports_error() {
+        let mut p = progress_with("cloning");
+        apply_failure(&mut p, false, "repository not found".into());
+        assert_eq!(p.status, "error");
+        assert_eq!(p.message, "repository not found");
+    }
+
+    #[test]
+    fn cancel_marks_queued_and_running_downloads_only() {
+        let mut queued = progress_with("queued");
+        mark_cancelled(&mut queued);
+        assert_eq!(queued.status, "cancelled");
+
+        let mut indexing = progress_with("indexing");
+        mark_cancelled(&mut indexing);
+        assert_eq!(indexing.status, "indexing");
     }
 
     #[test]
