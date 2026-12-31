@@ -1171,13 +1171,18 @@ const CLONE_STALL_SECS: u64 = 120;
 
 /// Arguments for `git clone`. Shallow (latest commit only) so a repo with a long
 /// history does not take minutes; `--single-branch` skips the other branches.
-pub fn clone_args(url: &str, dest: &Path, token: Option<&str>) -> Vec<String> {
+pub fn clone_args(url: &str, dest: &Path, token: Option<&str>, http1: bool) -> Vec<String> {
     let mut args = vec![
         "-c".to_string(),
         format!("http.lowSpeedLimit={CLONE_LOW_SPEED_BYTES}"),
         "-c".to_string(),
         format!("http.lowSpeedTime={CLONE_LOW_SPEED_SECS}"),
     ];
+    if http1 {
+        // Retry transport: some networks and proxies break git's default HTTP/2 transfer.
+        args.push("-c".to_string());
+        args.push("http.version=HTTP/1.1".to_string());
+    }
     if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
         args.push("-c".to_string());
         args.push(format!("http.extraHeader=Authorization: Bearer {t}"));
@@ -1195,6 +1200,9 @@ pub fn clone_args(url: &str, dest: &Path, token: Option<&str>) -> Vec<String> {
 }
 
 /// `git clone https://github.com/owner/repo.git` into `dest_dir/repo`.
+///
+/// If the first attempt fails (not a cancel), it is retried once over HTTP/1.1. Some
+/// networks and proxies break git's default HTTP/2 transfer; HTTP/1.1 avoids that.
 pub fn clone_github_repo(
     owner: &str,
     repo: &str,
@@ -1226,16 +1234,60 @@ pub fn clone_github_repo(
         )));
     }
     let git = git_bin()?;
+    let dest_s = dest.to_string_lossy().into_owned();
     on_progress(&DownloadProgress {
         status: "cloning".into(),
         bytes: 0,
         total: 0,
         message: format!("git clone {url} {}", dest.display()),
-        path: Some(dest.to_string_lossy().into_owned()),
+        path: Some(dest_s.clone()),
         checksum: String::new(),
     });
+    let first = run_clone(git, &url, &dest, owner, repo, token, cancel, false, &mut on_progress);
+    if let Err(first_err) = first {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(first_err);
+        }
+        on_progress(&DownloadProgress {
+            status: "cloning".into(),
+            bytes: 0,
+            total: 0,
+            message: "First attempt failed. Retrying over HTTP/1.1…".into(),
+            path: Some(dest_s.clone()),
+            checksum: String::new(),
+        });
+        run_clone(git, &url, &dest, owner, repo, token, cancel, true, &mut on_progress)?;
+    }
+    if !dest.join(".git").exists() {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(Error::new("git clone produced no repository"));
+    }
+    on_progress(&DownloadProgress {
+        status: "indexing".into(),
+        bytes: 0,
+        total: 0,
+        message: format!("Cloned to {}", dest.display()),
+        path: Some(dest_s),
+        checksum: String::new(),
+    });
+    Ok(dest)
+}
+
+/// One `git clone` attempt. Removes the partial folder on failure, cancel, or stall.
+#[allow(clippy::too_many_arguments)]
+fn run_clone(
+    git: &str,
+    url: &str,
+    dest: &Path,
+    owner: &str,
+    repo: &str,
+    token: Option<&str>,
+    cancel: &AtomicBool,
+    http1: bool,
+    on_progress: &mut impl FnMut(&DownloadProgress),
+) -> Result<()> {
     let mut cmd = Command::new(git);
-    cmd.args(clone_args(&url, &dest, token))
+    cmd.args(clone_args(url, dest, token, http1))
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1264,13 +1316,13 @@ pub fn clone_github_repo(
         if cancel.load(Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = fs::remove_dir_all(&dest);
+            let _ = fs::remove_dir_all(dest);
             return Err(Error::new("download cancelled"));
         }
         if last_output.elapsed() > Duration::from_secs(CLONE_STALL_SECS) {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = fs::remove_dir_all(&dest);
+            let _ = fs::remove_dir_all(dest);
             return Err(Error::new(format!(
                 "clone stalled: no data from GitHub for {CLONE_STALL_SECS} s. Retry."
             )));
@@ -1279,7 +1331,12 @@ pub fn clone_github_repo(
             last_output = Instant::now();
             log.push_str(&chunk);
             if log.len() > 12_000 {
-                log = log[log.len() - 4_000..].to_string();
+                // Keep the tail; cut on a char boundary so multi-byte output cannot panic.
+                let mut cut = log.len() - 4_000;
+                while !log.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                log = log[cut..].to_string();
             }
             if let Some((bytes, total)) = parse_git_progress(&log) {
                 on_progress(&DownloadProgress {
@@ -1295,7 +1352,7 @@ pub fn clone_github_repo(
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    let _ = fs::remove_dir_all(&dest);
+                    let _ = fs::remove_dir_all(dest);
                     let err = log
                         .lines()
                         .rev()
@@ -1304,28 +1361,15 @@ pub fn clone_github_repo(
                     let msg = crate::error::redact_secret(err, token.unwrap_or(""));
                     return Err(Error::new(format!("git clone failed: {msg}")));
                 }
-                break;
+                return Ok(());
             }
             Ok(None) => thread::sleep(Duration::from_millis(200)),
             Err(e) => {
-                let _ = fs::remove_dir_all(&dest);
+                let _ = fs::remove_dir_all(dest);
                 return Err(Error::new(e.to_string()));
             }
         }
     }
-    if !dest.join(".git").exists() {
-        let _ = fs::remove_dir_all(&dest);
-        return Err(Error::new("git clone produced no repository"));
-    }
-    on_progress(&DownloadProgress {
-        status: "indexing".into(),
-        bytes: 0,
-        total: 0,
-        message: format!("Cloned to {}", dest.display()),
-        path: Some(dest_s),
-        checksum: String::new(),
-    });
-    Ok(dest)
 }
 
 #[cfg(test)]
@@ -1338,6 +1382,7 @@ mod tests {
             "https://github.com/o/r.git",
             Path::new("/tmp/r"),
             None,
+            false,
         );
         let has = |s: &str| args.iter().any(|a| a == s);
         assert!(has("--depth"));
@@ -1345,8 +1390,11 @@ mod tests {
         assert!(has("http.lowSpeedLimit=1000"));
         assert!(has("http.lowSpeedTime=30"));
         assert!(!args.iter().any(|a| a.contains("Authorization")));
-        let with_token = clone_args("https://github.com/o/r.git", Path::new("/tmp/r"), Some(" t "));
+        assert!(!has("http.version=HTTP/1.1"));
+        let with_token = clone_args("https://github.com/o/r.git", Path::new("/tmp/r"), Some(" t "), false);
         assert!(with_token.iter().any(|a| a == "http.extraHeader=Authorization: Bearer t"));
+        let retry = clone_args("https://github.com/o/r.git", Path::new("/tmp/r"), None, true);
+        assert!(retry.iter().any(|a| a == "http.version=HTTP/1.1"));
     }
 
     #[test]

@@ -586,7 +586,8 @@ impl AppState {
     }
 
     pub fn download_progress(&self) -> DownloadProgress {
-        self.download.lock().unwrap().clone()
+        // Tolerate a poisoned lock so one earlier panic cannot break every later poll.
+        self.download.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn cancel_download(&self) {
@@ -640,70 +641,81 @@ impl AppState {
             // Clears the busy flag however this worker ends, including a panic,
             // so one failed clone can never block every later download.
             let _busy = BusyReset(&st.download_busy);
-            let result = clone_github_repo(
-                &owner,
-                &repo,
-                &dest_dir,
-                token.as_deref(),
-                &cancel,
-                |p| {
-                    *st.download.lock().unwrap() = p.clone();
-                },
-            );
-            match result {
-                Ok(path) => {
-                    *st.download.lock().unwrap() = DownloadProgress {
-                        status: "indexing".into(),
-                        bytes: 0,
-                        total: 0,
-                        message: format!("Indexing {owner}/{repo}…"),
-                        path: Some(path.to_string_lossy().into_owned()),
-                        checksum: String::new(),
-                    };
-                    let mut tools = {
-                        let opts = ScanOptions {
-                            roots: vec![path.clone()],
-                            github_only: true,
-                            include_local_apps: false,
-                            include_unknown_executables: false,
-                            max_millis: 20_000,
-                            ..ScanOptions::default()
+            // A panic must not leave the status stuck on "cloning" (the UI would
+            // then wait minutes). Turn it into a visible error instead.
+            let work = || {
+                let result = clone_github_repo(
+                    &owner,
+                    &repo,
+                    &dest_dir,
+                    token.as_deref(),
+                    &cancel,
+                    |p| {
+                        *st.download.lock().unwrap() = p.clone();
+                    },
+                );
+                match result {
+                    Ok(path) => {
+                        *st.download.lock().unwrap() = DownloadProgress {
+                            status: "indexing".into(),
+                            bytes: 0,
+                            total: 0,
+                            message: format!("Indexing {owner}/{repo}…"),
+                            path: Some(path.to_string_lossy().into_owned()),
+                            checksum: String::new(),
                         };
-                        scan(&opts)
-                    };
-                    if tools.is_empty() {
-                        tools.push(tool_from_download(&path, &owner, &repo, description));
-                    }
-                    let save_err = {
-                        let mut idx = st.index.lock().unwrap();
-                        for mut tool in tools {
-                            if !tool.tags.iter().any(|t| t == "downloaded") {
-                                tool.tags.push("downloaded".into());
-                            }
-                            idx.insert_tool(tool);
+                        let mut tools = {
+                            let opts = ScanOptions {
+                                roots: vec![path.clone()],
+                                github_only: true,
+                                include_local_apps: false,
+                                include_unknown_executables: false,
+                                max_millis: 20_000,
+                                ..ScanOptions::default()
+                            };
+                            scan(&opts)
+                        };
+                        if tools.is_empty() {
+                            tools.push(tool_from_download(&path, &owner, &repo, description));
                         }
-                        st.persist(&idx).err()
-                    };
-                    let mut p = st.download.lock().unwrap();
-                    p.path = Some(path.to_string_lossy().into_owned());
-                    if let Some(e) = save_err {
-                        p.status = "error".into();
-                        p.message = format!("cloned but could not update the index: {e}");
-                    } else {
-                        p.status = "done".into();
-                        p.message = format!(
-                            "Cloned to {}. Indexed; GitDock never auto-launches.",
-                            path.display()
-                        );
+                        let save_err = {
+                            let mut idx = st.index.lock().unwrap();
+                            for mut tool in tools {
+                                if !tool.tags.iter().any(|t| t == "downloaded") {
+                                    tool.tags.push("downloaded".into());
+                                }
+                                idx.insert_tool(tool);
+                            }
+                            st.persist(&idx).err()
+                        };
+                        let mut p = st.download.lock().unwrap();
+                        p.path = Some(path.to_string_lossy().into_owned());
+                        if let Some(e) = save_err {
+                            p.status = "error".into();
+                            p.message = format!("cloned but could not update the index: {e}");
+                        } else {
+                            p.status = "done".into();
+                            p.message = format!(
+                                "Cloned to {}. Indexed; GitDock never auto-launches.",
+                                path.display()
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        cleanup_part_files(&dest_dir);
+                        let mut p = st.download.lock().unwrap();
+                        if p.status != "cancelled" {
+                            p.status = "error".into();
+                            p.message = crate::error::redact_secret(e.message(), token.as_deref().unwrap_or(""));
+                        }
                     }
                 }
-                Err(e) => {
-                    cleanup_part_files(&dest_dir);
-                    let mut p = st.download.lock().unwrap();
-                    if p.status != "cancelled" {
-                        p.status = "error".into();
-                        p.message = crate::error::redact_secret(e.message(), token.as_deref().unwrap_or(""));
-                    }
+            };
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
+                let mut p = st.download.lock().unwrap_or_else(|e| e.into_inner());
+                if p.status != "cancelled" {
+                    p.status = "error".into();
+                    p.message = "The download failed unexpectedly. Please retry.".into();
                 }
             }
         });
