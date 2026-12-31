@@ -58,7 +58,6 @@ const state = {
   discoverSeq: 0,
   discoverPick: null,
   lastDownload: null,
-  dlTimer: null,
   lastScanError: "",
 };
 
@@ -1217,11 +1216,19 @@ async function beginDownload(args) {
   }
 }
 
+// One sequential loop, like the React installer: a request never overlaps the last one, a
+// single failed request does not end the download view, and it stops on a terminal status,
+// after 10 failed polls in a row, or when progress has frozen for 5 minutes.
+let dlRun = 0;
 async function pollDownload() {
-  if (state.dlTimer) clearInterval(state.dlTimer);
-  const tick = async () => {
+  const run = ++dlRun;
+  let lastKey = "";
+  let lastChange = Date.now();
+  let failures = 0;
+  while (run === dlRun) {
     try {
       const p = await invokeCmd("download_progress");
+      failures = 0;
       const bar = document.getElementById("dlBar");
       const msg = document.getElementById("dlMsg");
       const bytes = document.getElementById("dlBytes");
@@ -1233,24 +1240,35 @@ async function pollDownload() {
       bytes.textContent = p.bytes && p.status !== "cloning" ? formatBytes(p.bytes) : "";
       fill.style.width = p.total && p.bytes ? `${Math.min(100, (p.bytes / p.total) * 100)}%` : (p.status === "done" ? "100%" : (p.bytes ? "40%" : "8%"));
       if (p.status === "done") {
-        clearInterval(state.dlTimer);
-        state.dlTimer = null;
         toast("Download indexed as untrusted");
         await loadTools();
-      } else if (p.status === "error" || p.status === "cancelled") {
-        clearInterval(state.dlTimer);
-        state.dlTimer = null;
-        if (p.status === "error") showError(p.message);
-        else toast("Download cancelled");
+        return;
+      }
+      if (p.status === "error") {
+        showError(p.message);
+        return;
+      }
+      if (p.status === "cancelled") {
+        toast("Download cancelled");
+        return;
+      }
+      const key = `${p.status}:${p.bytes}:${p.message}`;
+      if (key !== lastKey) {
+        lastKey = key;
+        lastChange = Date.now();
+      } else if (Date.now() - lastChange > 5 * 60_000) {
+        showError("The download stopped responding. Cancel it and try again.");
+        return;
       }
     } catch (err) {
-      clearInterval(state.dlTimer);
-      state.dlTimer = null;
-      showError(err.message || String(err));
+      failures += 1;
+      if (failures >= 10) {
+        showError("Lost contact with the download. Check the download folder, then retry.");
+        return;
+      }
     }
-  };
-  await tick();
-  state.dlTimer = setInterval(tick, 400);
+    await new Promise((r) => setTimeout(r, 200));
+  }
 }
 
 async function runDiscoverSearch(ev) {

@@ -425,6 +425,12 @@ pub struct GitProgress {
     pub total: u64,
 }
 
+/// The text shown while cloning. Counts are objects or files, never bytes.
+pub fn clone_progress_message(p: &GitProgress) -> String {
+    let pct = p.current * 100 / p.total;
+    format!("{} {pct}% · {} of {} {}", p.phase, p.current, p.total, p.unit)
+}
+
 /// Parse the most recent `git clone --progress` line, e.g. `Receiving objects:   1% (92/9148)`.
 pub fn parse_git_progress(text: &str) -> Option<GitProgress> {
     let mut best = None;
@@ -690,15 +696,11 @@ fn run_clone(
                 log = log[cut..].to_string();
             }
             if let Some(p) = parse_git_progress(&log) {
-                let pct = p.current * 100 / p.total;
                 on_progress(&DownloadProgress {
                     status: "cloning".into(),
                     bytes: p.current,
                     total: p.total,
-                    message: format!(
-                        "{} {pct}% · {} of {} {}",
-                        p.phase, p.current, p.total, p.unit
-                    ),
+                    message: clone_progress_message(&p),
                     path: Some(dest_s.clone()),
                 });
             }
@@ -779,6 +781,16 @@ mod tests {
                  Updating files:  40% (3317/8288)\r";
         let p = parse_git_progress(s).unwrap();
         assert_eq!((p.phase, p.unit, p.current, p.total), ("Updating files", "files", 3317, 8288));
+    }
+
+    #[test]
+    fn clone_progress_message_counts_objects_not_bytes() {
+        // Regression: the UI once showed "92 B / 8.9 KB" because git's object count (92 of 9148)
+        // was formatted as bytes. The message must name objects and carry no byte units.
+        let p = parse_git_progress("Receiving objects:   1% (92/9148)\r").unwrap();
+        let msg = clone_progress_message(&p);
+        assert_eq!(msg, "Receiving objects 1% · 92 of 9148 objects");
+        assert!(!msg.contains(" B") && !msg.contains("iB") && !msg.contains("KB"), "{msg}");
     }
 
     #[test]
