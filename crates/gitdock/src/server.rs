@@ -245,26 +245,8 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
                 Err(e) => json_err(500, &e.to_string()),
             }
         }
-        ("GET", "/api/discover/assets") => {
-            let owner = query_param(query, "owner").unwrap_or_default();
-            let repo = query_param(query, "repo").unwrap_or_default();
-            match state.discover_assets(&owner, &repo) {
-                Ok(v) => match serde_json::to_vec(&v) {
-                    Ok(b) => (200, "application/json", b),
-                    Err(e) => json_err(500, &e.to_string()),
-                },
-                Err(e) => discover_err(e.message()),
-            }
-        }
         ("POST", "/api/discover/download") => match serde_json::from_slice::<DownloadBody>(body) {
-            Ok(d) => match state.start_download(
-                d.url,
-                d.filename,
-                d.owner,
-                d.repo,
-                d.description,
-                d.extract,
-            ) {
+            Ok(d) => match state.start_download(d.owner, d.repo, d.description) {
                 Ok(()) => json_ok(json!({"ok": true})),
                 Err(e) => json_err(400, e.message()),
             },
@@ -311,14 +293,10 @@ struct GithubPageBody {
 
 #[derive(Deserialize)]
 struct DownloadBody {
-    url: String,
-    filename: String,
     owner: String,
     repo: String,
     #[serde(default)]
     description: Option<String>,
-    #[serde(default)]
-    extract: bool,
 }
 
 fn discover_err(msg: &str) -> (u16, &'static str, Vec<u8>) {
@@ -482,7 +460,6 @@ mod tests {
         "discover_trending",
         "discover_watchers",
         "discover_icon",
-        "discover_assets",
         "start_download",
         "download_progress",
         "cancel_download",
@@ -545,9 +522,6 @@ mod tests {
             "response headers must close without extra origin header"
         );
         assert!(http.contains("MAX_BODY"));
-        assert!(js.contains("extract: !!args.extract") || js.contains("extract: !!args.extract"));
-        assert!(legacy_js.contains("extract: !!args.extract"));
-        assert!(tauri.contains("extract: Option<bool>"));
         assert!(INDEX_HTML.contains("src=\"bootstrap.js\""));
         assert!(INDEX_HTML.contains("src=\"app.js\""));
         assert!(!INDEX_HTML.contains("?v="));
@@ -564,9 +538,9 @@ mod tests {
 
     #[test]
     fn download_body_fields() {
-        let raw = r#"{"url":"https://github.com/a/b/releases/download/v1/x","filename":"x","owner":"a","repo":"b"}"#;
+        let raw = r#"{"owner":"a","repo":"b"}"#;
         let d: DownloadBody = serde_json::from_str(raw).unwrap();
         assert_eq!(d.owner, "a");
-        assert!(!d.extract);
+        assert_eq!(d.description, None);
     }
 }

@@ -20,13 +20,6 @@ export function cleanDesc(s: string | null | undefined, max = 180): string {
   return x;
 }
 
-export function initials(name: string): string {
-  const parts = String(name || "?").trim().split(/[\s._-]+/).filter(Boolean);
-  const a = (parts[0] || "?").slice(0, 1);
-  const b = (parts[1] || parts[0] || "").slice(1, 2) || (parts[0] || "").slice(1, 2);
-  return (a + b).toUpperCase();
-}
-
 export function canLaunch(tool: { launch_command?: string } | null | undefined): boolean {
   return !!(tool && tool.launch_command && String(tool.launch_command).trim());
 }
@@ -111,55 +104,6 @@ export function formatBytes(n: number): string {
 export function downloadPercent(bytes: number, total: number): number | null {
   if (!total || total <= 0) return null;
   return Math.max(0, Math.min(100, Math.round((bytes / total) * 100)));
-}
-
-export function isMetadataAssetName(name: string): boolean {
-  const n = String(name || "").toLowerCase();
-  return (
-    n.endsWith(".json") ||
-    n.endsWith(".txt") ||
-    n.endsWith(".md") ||
-    n.endsWith(".markdown") ||
-    n.endsWith(".yml") ||
-    n.endsWith(".yaml") ||
-    n.endsWith(".xml") ||
-    n.endsWith(".toml") ||
-    n.endsWith(".csv") ||
-    n.endsWith(".html") ||
-    n.endsWith(".svg") ||
-    n.endsWith(".png") ||
-    n.endsWith(".jpg") ||
-    n.endsWith(".jpeg") ||
-    n.endsWith(".pdf") ||
-    n.endsWith(".asc") ||
-    n.endsWith(".sig") ||
-    n.includes("sbom") ||
-    n.includes("attestation") ||
-    n.includes("provenance")
-  );
-}
-
-export function isArchiveAssetName(name: string): boolean {
-  const n = String(name || "").toLowerCase();
-  return n.endsWith(".tar.gz") || n.endsWith(".tgz") || n.endsWith(".tar.xz") || n.endsWith(".zip");
-}
-
-export function pickDiscoverAsset<T extends { name?: string; recommended?: boolean; is_checksum?: boolean; score?: number }>(
-  assets: T[] | null | undefined,
-): T | undefined {
-  const rows = (assets || []).filter((a) => !a.is_checksum && !isMetadataAssetName(String(a.name || "")));
-  const recommended = rows.find((a) => a.recommended);
-  if (recommended) return recommended;
-  let best: T | undefined;
-  let bestScore = 0;
-  for (const a of rows) {
-    const s = a.score || 0;
-    if (s > bestScore) {
-      bestScore = s;
-      best = a;
-    }
-  }
-  return bestScore > 0 ? best : undefined;
 }
 
 export function actionPreview(tool: { launch_command?: string; caveat?: string | null; intent?: string } | null | undefined): string {

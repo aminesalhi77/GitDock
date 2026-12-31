@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
-use crate::paths::{gitdock_data_dir, index_path};
+use crate::paths::index_path;
 use crate::time::now_iso8601;
 use crate::tool::Tool;
 
@@ -78,17 +78,6 @@ impl ToolIndex {
     pub fn save(&self) -> Result<()> {
         let mut store = crate::store::Store::open(&crate::paths::db_path())?;
         store.replace_index(self)
-    }
-
-    pub fn save_to(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        let data = serde_json::to_string_pretty(self)?;
-        fs::write(&tmp, data)?;
-        fs::rename(&tmp, path)?;
-        Ok(())
     }
 
     /// Upsert scanned tools by stable id. Preserves user overrides. Skips forgotten ids.
@@ -284,9 +273,6 @@ impl ToolIndex {
         self.tools.iter().find(|t| t.id == id)
     }
 
-    pub fn data_dir() -> PathBuf {
-        gitdock_data_dir()
-    }
 }
 
 fn remotes_differ(old: &Tool, new: &Tool) -> bool {

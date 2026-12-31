@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::git::{parse_github_remote, read_origin_from_git_dir, valid_github_component};
 use crate::github::{github_get, is_avatar_url};
 use crate::hash::stable_id;
-use crate::paths::{default_download_dir, is_under};
+use crate::paths::is_under;
 use crate::time::now_iso8601;
 use crate::tool::{LaunchMode, RunIntent, Runtime, Tool, ToolKind, CONFIDENCE_HIGH_APPIMAGE, CONFIDENCE_LOW};
 
@@ -40,35 +40,12 @@ pub struct DiscoverRepo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiscoverAsset {
-    pub name: String,
-    pub url: String,
-    pub size: u64,
-    pub download_count: u64,
-    pub content_type: Option<String>,
-    pub recommended: bool,
-    pub score: i32,
-    pub is_checksum: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DiscoverRelease {
-    pub tag: String,
-    pub assets: Vec<DiscoverAsset>,
-    pub source_zip_url: Option<String>,
-    pub source_tarball_url: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadProgress {
     pub status: String,
     pub bytes: u64,
     pub total: u64,
     pub message: String,
     pub path: Option<String>,
-    /// `none`, `verified`, `unverified`, `mismatch`, or empty.
-    #[serde(default)]
-    pub checksum: String,
 }
 
 impl Default for DownloadProgress {
@@ -79,7 +56,6 @@ impl Default for DownloadProgress {
             total: 0,
             message: String::new(),
             path: None,
-            checksum: String::new(),
         }
     }
 }
@@ -111,44 +87,6 @@ struct SearchOwner {
 #[derive(Deserialize)]
 struct LicenseField {
     spdx_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ReleaseJson {
-    tag_name: Option<String>,
-    zipball_url: Option<String>,
-    tarball_url: Option<String>,
-    assets: Option<Vec<AssetJson>>,
-    message: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct AssetJson {
-    name: Option<String>,
-    browser_download_url: Option<String>,
-    size: Option<u64>,
-    download_count: Option<u64>,
-    content_type: Option<String>,
-}
-
-pub fn host_os() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "linux"
-    }
-}
-
-pub fn host_arch() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
-        "aarch64"
-    } else if cfg!(target_arch = "x86_64") {
-        "x86_64"
-    } else {
-        "unknown"
-    }
 }
 
 /// True for release notes, catalogs, images, and other non-programs.
@@ -194,98 +132,6 @@ pub fn is_non_executable_name(name: &str) -> bool {
     is_metadata_name(&n) || is_checksum_name(&n) || is_archive_name(&n)
 }
 
-/// Score a release asset name for the given OS/arch. Higher is better.
-pub fn score_asset_name(name: &str, os: &str, arch: &str) -> i32 {
-    let n = name.to_ascii_lowercase();
-    if is_checksum_name(&n) || is_metadata_name(&n) {
-        return -100;
-    }
-    let mut score = 0;
-    match os {
-        "linux" => {
-            if n.contains("appimage") {
-                score += 50;
-            }
-            if n.contains("linux") || n.contains("gnu") {
-                score += 20;
-            }
-            if n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") {
-                score += 8;
-            }
-            if n.ends_with(".zip") {
-                score += 6;
-            }
-            if n.contains("darwin")
-                || n.contains("macos")
-                || n.contains("windows")
-                || n.contains(".dmg")
-                || n.contains(".msi")
-            {
-                score -= 40;
-            }
-        }
-        "macos" => {
-            if n.contains(".dmg") {
-                score += 50;
-            }
-            if n.contains("darwin") || n.contains("macos") || n.contains("osx") || n.contains("apple")
-            {
-                score += 20;
-            }
-            if n.contains("universal") {
-                score += 12;
-            }
-            if n.contains("linux") || n.contains("windows") || n.contains("appimage") || n.contains(".msi")
-            {
-                score -= 40;
-            }
-        }
-        "windows" => {
-            if n.contains(".msi") {
-                score += 50;
-            }
-            if n.ends_with(".exe") {
-                score += 40;
-            }
-            if n.contains("windows") || n.contains("win64") || n.contains("win32") {
-                score += 20;
-            }
-            if n.contains("linux") || n.contains("darwin") || n.contains("macos") || n.contains("appimage")
-            {
-                score -= 40;
-            }
-        }
-        _ => {}
-    }
-    match arch {
-        "aarch64" => {
-            if n.contains("aarch64") || n.contains("arm64") || n.contains("apple-silicon") {
-                score += 18;
-            }
-            if (n.contains("x86_64") || n.contains("amd64") || n.contains("x64")) && !n.contains("arm")
-            {
-                score -= 8;
-            }
-        }
-        "x86_64" => {
-            if n.contains("x86_64") || n.contains("amd64") || n.contains("x64") {
-                score += 18;
-            }
-            if n.contains("aarch64") || n.contains("arm64") {
-                score -= 8;
-            }
-        }
-        _ => {}
-    }
-    if score == 0 && os == "linux" {
-        let base = n.rsplit(['/', '\\']).next().unwrap_or(&n);
-        if !base.contains('.') {
-            score += 12;
-        }
-    }
-    score
-}
-
 pub fn is_checksum_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.contains("sha256")
@@ -295,40 +141,9 @@ pub fn is_checksum_name(name: &str) -> bool {
         || n.contains("sha256sums")
 }
 
-pub fn sanitize_filename(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
-    let mut out = String::new();
-    for c in base.chars() {
-        if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
-            out.push(c);
-        } else {
-            out.push('_');
-        }
-    }
-    while out.contains("..") {
-        out = out.replace("..", "_");
-    }
-    out = out.trim_matches('.').trim_matches('_').to_string();
-    if out.is_empty() {
-        out = "download".into();
-    }
-    if out.starts_with('.') {
-        out = format!("dl{out}");
-    }
-    out.chars().take(180).collect()
-}
-
-pub fn allowed_download_url(url: &str) -> bool {
-    let u = url.trim().to_ascii_lowercase();
-    if u.starts_with("https://github.com/")
-        || u.starts_with("https://objects.githubusercontent.com/")
-        || u.starts_with("https://github-releases.githubusercontent.com/")
-        || u.starts_with("https://release-assets.githubusercontent.com/")
-        || u.starts_with("https://codeload.github.com/")
-    {
-        return true;
-    }
-    u.starts_with("https://api.github.com/repos/") && (u.contains("/zipball/") || u.contains("/tarball/"))
+fn is_archive_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") || n.ends_with(".zip")
 }
 
 fn url_encode(s: &str) -> String {
@@ -479,94 +294,6 @@ fn repos_from_search_json(body: &str) -> Result<Vec<DiscoverRepo>> {
     Ok(out)
 }
 
-pub fn list_release_assets(owner: &str, repo: &str, token: Option<&str>) -> Result<DiscoverRelease> {
-    if !valid_github_component(owner) || !valid_github_component(repo) {
-        return Err(Error::new("invalid GitHub owner/repo"));
-    }
-    let url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
-    let body = github_get(&url, token)?;
-    let parsed: ReleaseJson = serde_json::from_str(&body)?;
-    if parsed
-        .message
-        .as_deref()
-        .is_some_and(|m| m.to_ascii_lowercase().contains("rate limit"))
-    {
-        return Err(rate_limit_err());
-    }
-    let os = host_os();
-    let arch = host_arch();
-    let mut assets: Vec<DiscoverAsset> = parsed
-        .assets
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|a| {
-            let name = a.name?;
-            let url = a.browser_download_url?;
-            Some(DiscoverAsset {
-                score: score_asset_name(&name, os, arch),
-                is_checksum: is_checksum_name(&name),
-                recommended: false,
-                name,
-                url,
-                size: a.size.unwrap_or(0),
-                download_count: a.download_count.unwrap_or(0),
-                content_type: a.content_type,
-            })
-        })
-        .collect();
-    let best = assets
-        .iter()
-        .filter(|a| !a.is_checksum)
-        .map(|a| a.score)
-        .max()
-        .unwrap_or(0);
-    for a in &mut assets {
-        a.recommended = !a.is_checksum && a.score == best && best > 0;
-    }
-    assets.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
-    Ok(DiscoverRelease {
-        tag: parsed.tag_name.unwrap_or_else(|| "latest".into()),
-        assets,
-        source_zip_url: parsed.zipball_url,
-        source_tarball_url: parsed.tarball_url,
-    })
-}
-
-pub fn sha256_file(path: &Path) -> Result<String> {
-    let p = path.to_string_lossy().into_owned();
-    let attempts: &[(&str, &[&str])] = &[
-        ("sha256sum", &[]),
-        ("shasum", &["-a", "256"]),
-        ("openssl", &["dgst", "-sha256"]),
-    ];
-    for (bin, prefix) in attempts {
-        if which(bin).is_none() {
-            continue;
-        }
-        let mut cmd = Command::new(bin);
-        cmd.args(*prefix).arg(&p);
-        cmd.stdin(Stdio::null());
-        if let Ok(out) = cmd.output() {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Some(hex) = text
-                    .split_whitespace()
-                    .find(|t| t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()))
-                {
-                    return Ok(hex.to_ascii_lowercase());
-                }
-                if let Some((_, rest)) = text.split_once("= ") {
-                    let hex = rest.trim().to_ascii_lowercase();
-                    if hex.len() == 64 {
-                        return Ok(hex);
-                    }
-                }
-            }
-        }
-    }
-    Err(Error::new("no SHA-256 tool (sha256sum, shasum, openssl)"))
-}
-
 fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
@@ -583,504 +310,6 @@ fn which(name: &str) -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn parse_checksum_body(body: &str, filename: &str) -> Option<String> {
-    let want = filename.to_ascii_lowercase();
-    for line in body.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let hex = parts.next()?.to_ascii_lowercase();
-        if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-            continue;
-        }
-        let rest: Vec<&str> = parts.collect();
-        if rest.is_empty() {
-            return Some(hex);
-        }
-        let name = rest
-            .join(" ")
-            .trim_start_matches('*')
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if name == want || name.is_empty() {
-            return Some(hex);
-        }
-    }
-    None
-}
-
-fn part_path(dest: &Path) -> PathBuf {
-    dest.with_file_name(format!(
-        "{}.part",
-        dest.file_name().and_then(|s| s.to_str()).unwrap_or("download")
-    ))
-}
-
-fn curl_download(
-    url: &str,
-    dest: &Path,
-    token: Option<&str>,
-    cancel: &AtomicBool,
-    mut on_bytes: impl FnMut(u64),
-) -> Result<()> {
-    if !allowed_download_url(url) {
-        return Err(Error::new("download URL is not a GitHub release host"));
-    }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let part = part_path(dest);
-    let _ = fs::remove_file(&part);
-    let mut args = vec![
-        "-sS".into(),
-        "-L".into(),
-        "--fail".into(),
-        "--globoff".into(),
-        "--http1.1".into(),
-        "-o".into(),
-        part.to_string_lossy().into_owned(),
-        "-A".into(),
-        "GitDock/0.2".into(),
-        "--max-time".into(),
-        "300".into(),
-    ];
-    if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push("-H".into());
-        args.push(format!("Authorization: Bearer {t}"));
-    }
-    args.push(url.into());
-    let mut child = Command::new("curl")
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::new(format!("curl spawn failed: {e}")))?;
-    loop {
-        if cancel.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = fs::remove_file(&part);
-            return Err(Error::new("download cancelled"));
-        }
-        on_bytes(part.metadata().map(|m| m.len()).unwrap_or(0));
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    let _ = fs::remove_file(&part);
-                    return Err(Error::new("download failed"));
-                }
-                break;
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(200)),
-            Err(e) => {
-                let _ = fs::remove_file(&part);
-                return Err(Error::new(e.to_string()));
-            }
-        }
-    }
-    fs::rename(&part, dest).map_err(|e| {
-        let _ = fs::remove_file(&part);
-        Error::new(format!("finalize download: {e}"))
-    })?;
-    Ok(())
-}
-
-fn is_archive_name(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") || n.ends_with(".zip")
-}
-
-/// True if an archive member path is zip-slip, absolute, or a drive-prefixed path.
-pub fn archive_path_unsafe(raw: &str) -> bool {
-    let p = raw.trim().trim_matches('"');
-    if p.is_empty() {
-        return false;
-    }
-    let p = p.split(" -> ").next().unwrap_or(p).trim();
-    let n = p.replace('\\', "/");
-    if n.contains("..") {
-        return true;
-    }
-    if n.starts_with('/') {
-        return true;
-    }
-    n.len() >= 2 && n.as_bytes()[1] == b':'
-}
-
-fn entry_is_link(type_ch: char) -> bool {
-    matches!(type_ch, 'l' | 'h' | 's' | 'L' | 'H')
-}
-
-/// Parse GNU/BSD `tar -tvf` or `unzip -Z` lines. Rejects links and unsafe names.
-pub fn archive_listing_unsafe(listing: &str) -> bool {
-    listing.lines().filter(|l| !l.trim().is_empty()).any(|line| {
-        let line = line.trim();
-        if line.starts_with("Archive:") || line.starts_with("Zip file") {
-            return false;
-        }
-        let first = line.chars().next().unwrap_or(' ');
-        if entry_is_link(first) {
-            return true;
-        }
-        let name = listing_entry_name(line);
-        archive_path_unsafe(&name)
-    })
-}
-
-fn listing_entry_name(line: &str) -> String {
-    let line = line.trim();
-    if let Some((_, rest)) = line.split_once(" -> ") {
-        let left = line[..line.len() - rest.len() - 4].trim();
-        return left
-            .rsplit_once(' ')
-            .map(|(_, n)| n.to_string())
-            .unwrap_or_else(|| left.to_string());
-    }
-    if line.starts_with('-')
-        || line.starts_with('d')
-        || line.starts_with('l')
-        || line.starts_with('h')
-    {
-        return line
-            .rsplit_once(' ')
-            .map(|(_, n)| n.to_string())
-            .unwrap_or_else(|| line.to_string());
-    }
-    line.to_string()
-}
-
-pub fn safe_extract(archive: &Path, dest: &Path) -> Result<PathBuf> {
-    fs::create_dir_all(dest)?;
-    let name = archive.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let n = name.to_ascii_lowercase();
-    if n.ends_with(".zip") {
-        extract_zip(archive, dest)?;
-    } else if n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") {
-        extract_tar(archive, dest)?;
-    } else {
-        return Err(Error::new("not an archive"));
-    }
-    reject_extracted_links(dest)?;
-    strip_exec_bits(dest)?;
-    Ok(dest.to_path_buf())
-}
-
-fn extract_tar(archive: &Path, dest: &Path) -> Result<()> {
-    let tar = if which("tar").is_some() {
-        "tar"
-    } else {
-        return Err(Error::new("tar is not available"));
-    };
-    let list = Command::new(tar)
-        .args(["-tvf", &archive.to_string_lossy()])
-        .output()
-        .map_err(|e| Error::new(e.to_string()))?;
-    if !list.status.success() {
-        return Err(Error::new("could not list archive"));
-    }
-    let listing = String::from_utf8_lossy(&list.stdout);
-    if listing.trim().is_empty() || archive_listing_unsafe(&listing) {
-        return Err(Error::new("archive rejected (unsafe paths or links)"));
-    }
-    let st = Command::new(tar)
-        .args(["-xf", &archive.to_string_lossy(), "-C", &dest.to_string_lossy()])
-        .status()
-        .map_err(|e| Error::new(e.to_string()))?;
-    if st.success() {
-        Ok(())
-    } else {
-        Err(Error::new("extract failed"))
-    }
-}
-
-fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
-    let unzip = if which("unzip").is_some() {
-        "unzip"
-    } else {
-        return Err(Error::new("unzip is not available"));
-    };
-    let list = Command::new(unzip)
-        .args(["-Z", &archive.to_string_lossy()])
-        .output()
-        .map_err(|e| Error::new(e.to_string()))?;
-    let listing = if list.status.success() {
-        String::from_utf8_lossy(&list.stdout).into_owned()
-    } else {
-        String::new()
-    };
-    if listing.trim().is_empty() || archive_listing_unsafe(&listing) {
-        return Err(Error::new("archive rejected (unsafe paths or links)"));
-    }
-    let st = Command::new(unzip)
-        .args([
-            "-o",
-            "-qq",
-            &archive.to_string_lossy(),
-            "-d",
-            &dest.to_string_lossy(),
-        ])
-        .status()
-        .map_err(|e| Error::new(e.to_string()))?;
-    if st.success() {
-        Ok(())
-    } else {
-        Err(Error::new("extract failed"))
-    }
-}
-
-fn reject_extracted_links(root: &Path) -> Result<()> {
-    fn walk(p: &Path) -> Result<()> {
-        let rd = match fs::read_dir(p) {
-            Ok(r) => r,
-            Err(e) => return Err(Error::from(e)),
-        };
-        for ent in rd {
-            let ent = ent?;
-            let path = ent.path();
-            let ft = ent.file_type()?;
-            if ft.is_symlink() {
-                let _ = fs::remove_file(&path);
-                return Err(Error::new("archive rejected (symlink)"));
-            }
-            if ft.is_dir() {
-                walk(&path)?;
-            }
-        }
-        Ok(())
-    }
-    walk(root)
-}
-
-/// Extracted files stay non-executable until the user trusts/launches them.
-fn strip_exec_bits(root: &Path) -> Result<()> {
-    fn walk(p: &Path) -> Result<()> {
-        for ent in fs::read_dir(p)? {
-            let ent = ent?;
-            let path = ent.path();
-            let ft = ent.file_type()?;
-            if ft.is_dir() {
-                walk(&path)?;
-                continue;
-            }
-            if ft.is_symlink() {
-                continue;
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mut perms = fs::metadata(&path)?.permissions();
-                perms.set_mode(perms.mode() & 0o644);
-                fs::set_permissions(&path, perms)?;
-            }
-        }
-        Ok(())
-    }
-    walk(root)
-}
-
-pub fn cleanup_part_files(dir: &Path) {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return;
-    };
-    for ent in rd.flatten() {
-        let name = ent.file_name();
-        if name.to_string_lossy().ends_with(".part") {
-            let _ = fs::remove_file(ent.path());
-        }
-    }
-}
-
-/// Download an asset into `dest_dir`. Never executes the file.
-/// `checksum_listed` is true when a checksum asset existed on the release.
-#[allow(clippy::too_many_arguments)]
-pub fn download_asset(
-    url: &str,
-    filename: &str,
-    dest_dir: &Path,
-    token: Option<&str>,
-    checksum_hex: Option<&str>,
-    checksum_listed: bool,
-    extract: bool,
-    cancel: &AtomicBool,
-    expected_total: u64,
-    mut on_progress: impl FnMut(&DownloadProgress),
-) -> Result<PathBuf> {
-    let safe = sanitize_filename(filename);
-    if is_metadata_name(&safe) || is_checksum_name(&safe) {
-        return Err(Error::new(
-            "Refusing to install a metadata file. This repository's latest release has no installable binary for this OS.",
-        ));
-    }
-    let should_extract = extract || is_archive_name(&safe);
-    fs::create_dir_all(dest_dir)?;
-    let dest = dest_dir.join(&safe);
-    if !is_under(&dest, dest_dir) {
-        cleanup_part_files(dest_dir);
-        return Err(Error::new("refusing path outside download folder"));
-    }
-    let mut checksum_state = if checksum_hex.is_some() {
-        "pending"
-    } else if checksum_listed {
-        "unverified"
-    } else {
-        "none"
-    };
-    let path_s = dest.to_string_lossy().into_owned();
-    on_progress(&DownloadProgress {
-        status: "downloading".into(),
-        bytes: 0,
-        total: expected_total,
-        message: format!("Downloading {safe}"),
-        path: Some(path_s.clone()),
-        checksum: checksum_state.into(),
-    });
-    if let Err(e) = curl_download(url, &dest, token, cancel, |bytes| {
-        on_progress(&DownloadProgress {
-            status: "downloading".into(),
-            bytes,
-            total: expected_total.max(bytes),
-            message: format!("Downloading {safe}"),
-            path: Some(path_s.clone()),
-            checksum: checksum_state.into(),
-        });
-    }) {
-        cleanup_part_files(dest_dir);
-        let _ = fs::remove_file(&dest);
-        return Err(e);
-    }
-    if let Some(expect) = checksum_hex {
-        let size = dest.metadata().map(|m| m.len()).unwrap_or(0);
-        on_progress(&DownloadProgress {
-            status: "verifying".into(),
-            bytes: size,
-            total: size,
-            message: "Verifying SHA-256".into(),
-            path: Some(path_s.clone()),
-            checksum: "pending".into(),
-        });
-        match sha256_file(&dest) {
-            Ok(got) if got == expect.to_ascii_lowercase() => {
-                checksum_state = "verified";
-            }
-            Ok(_) | Err(_) => {
-                let _ = fs::remove_file(&dest);
-                cleanup_part_files(dest_dir);
-                on_progress(&DownloadProgress {
-                    status: "error".into(),
-                    bytes: 0,
-                    total: 0,
-                    message: "SHA-256 mismatch; file deleted".into(),
-                    path: Some(path_s),
-                    checksum: "mismatch".into(),
-                });
-                return Err(Error::new("SHA-256 mismatch; file deleted"));
-            }
-        }
-    } else if checksum_listed {
-        checksum_state = "unverified";
-    }
-    let final_path = if should_extract && is_archive_name(&safe) {
-        on_progress(&DownloadProgress {
-            status: "extracting".into(),
-            bytes: 0,
-            total: 0,
-            message: "Extracting archive".into(),
-            path: Some(path_s.clone()),
-            checksum: checksum_state.into(),
-        });
-        let unpack = dest_dir.join(format!("{safe}-unpacked"));
-        if unpack.exists() {
-            let _ = fs::remove_dir_all(&unpack);
-        }
-        match safe_extract(&dest, &unpack) {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = fs::remove_dir_all(&unpack);
-                cleanup_part_files(dest_dir);
-                return Err(e);
-            }
-        }
-    } else {
-        dest
-    };
-    // Not "done": the caller still has to insert the tool into the index.
-    // Emitting done here made the UI stop polling before the download was indexed.
-    let size = final_path.metadata().map(|m| m.len()).unwrap_or(expected_total);
-    on_progress(&DownloadProgress {
-        status: "indexing".into(),
-        bytes: size,
-        total: expected_total.max(size),
-        message: "Indexing as untrusted".into(),
-        path: Some(final_path.to_string_lossy().into_owned()),
-        checksum: checksum_state.into(),
-    });
-    Ok(final_path)
-}
-
-pub fn find_checksum_url(assets: &[DiscoverAsset], filename: &str) -> Option<String> {
-    let want = filename.to_ascii_lowercase();
-    assets
-        .iter()
-        .find(|a| {
-            if !a.is_checksum {
-                return false;
-            }
-            let n = a.name.to_ascii_lowercase();
-            n == format!("{want}.sha256")
-                || n.contains("sha256sums")
-                || n.contains("checksum")
-                || n.ends_with(".sha256")
-        })
-        .map(|a| a.url.clone())
-}
-
-pub fn fetch_checksum_hex(url: &str, filename: &str, token: Option<&str>) -> Option<String> {
-    let body = if url.starts_with("https://api.github.com/") {
-        github_get(url, token).ok()?
-    } else {
-        download_small_text(url, token).ok()?
-    };
-    parse_checksum_body(&body, filename)
-}
-
-fn download_small_text(url: &str, token: Option<&str>) -> Result<String> {
-    if !allowed_download_url(url) {
-        return Err(Error::new("blocked URL"));
-    }
-    let mut args = vec![
-        "-sS".into(),
-        "-L".into(),
-        "--fail".into(),
-        "--globoff".into(),
-        "--http1.1".into(),
-        "--max-time".into(),
-        "12".into(),
-        "-A".into(),
-        "GitDock/0.2".into(),
-    ];
-    if let Some(t) = token.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push("-H".into());
-        args.push(format!("Authorization: Bearer {t}"));
-    }
-    args.push(url.into());
-    let out = Command::new("curl")
-        .args(&args)
-        .output()
-        .map_err(|e| Error::new(e.to_string()))?;
-    if !out.status.success() {
-        return Err(Error::new("checksum download failed"));
-    }
-    if out.stdout.len() > 64 * 1024 {
-        return Err(Error::new("checksum file too large"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 pub fn tool_from_download(path: &Path, owner: &str, repo: &str, description: Option<String>) -> Tool {
@@ -1165,13 +394,6 @@ fn quote_path(s: &str) -> String {
     } else {
         s.to_string()
     }
-}
-
-pub fn ensure_download_dir(configured: Option<&PathBuf>) -> PathBuf {
-    configured
-        .cloned()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(default_download_dir)
 }
 
 pub fn github_clone_url(owner: &str, repo: &str) -> Result<String> {
@@ -1321,7 +543,6 @@ pub fn clone_github_repo(
                     total: 0,
                     message: format!("Already cloned at {}", dest.display()),
                     path: Some(dest.to_string_lossy().into_owned()),
-                    checksum: String::new(),
                 });
                 return Ok(dest);
             }
@@ -1346,7 +567,6 @@ pub fn clone_github_repo(
         total: 0,
         message: format!("git clone {url} {}", dest.display()),
         path: Some(dest_s.clone()),
-        checksum: String::new(),
     });
     let first = run_clone(git, &url, &staging, token, cancel, false, &mut on_progress);
     if let Err(first_err) = first {
@@ -1359,7 +579,6 @@ pub fn clone_github_repo(
             total: 0,
             message: "First attempt failed. Retrying over HTTP/1.1…".into(),
             path: Some(dest_s.clone()),
-            checksum: String::new(),
         });
         run_clone(git, &url, &staging, token, cancel, true, &mut on_progress)?;
     }
@@ -1384,7 +603,6 @@ pub fn clone_github_repo(
         total: 0,
         message: format!("Cloned to {}", dest.display()),
         path: Some(dest_s),
-        checksum: String::new(),
     });
     Ok(dest)
 }
@@ -1482,7 +700,6 @@ fn run_clone(
                         p.phase, p.current, p.total, p.unit
                     ),
                     path: Some(dest_s.clone()),
-                    checksum: String::new(),
                 });
             }
         }
@@ -1576,125 +793,6 @@ mod tests {
     fn url_encode_spaces_as_percent() {
         assert_eq!(url_encode("ripgrep cli"), "ripgrep%20cli");
         assert!(url_encode("a/b").contains("%2F"));
-    }
-
-    #[test]
-    fn sanitize_blocks_traversal() {
-        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
-        assert_eq!(sanitize_filename("..\\..\\windows"), "windows");
-        assert!(!sanitize_filename("foo/../../x").contains(".."));
-        assert!(!sanitize_filename("foo/../../x").contains('/'));
-        assert_eq!(sanitize_filename("Cool Tool.AppImage"), "Cool_Tool.AppImage");
-        assert_eq!(sanitize_filename(""), "download");
-        assert_eq!(sanitize_filename("..."), "download");
-    }
-
-    #[test]
-    fn linux_prefers_appimage() {
-        let names = [
-            "tool-linux.AppImage",
-            "tool-macos.dmg",
-            "tool-windows.msi",
-            "tool-x86_64-unknown-linux-gnu.tar.gz",
-        ];
-        let scored: Vec<_> = names
-            .iter()
-            .map(|n| (*n, score_asset_name(n, "linux", "x86_64")))
-            .collect();
-        let best = scored.iter().max_by_key(|(_, s)| *s).unwrap();
-        assert!(best.0.contains("AppImage"), "{scored:?}");
-        assert!(score_asset_name("tool-macos.dmg", "linux", "x86_64") < 0);
-    }
-
-    #[test]
-    fn macos_prefers_dmg() {
-        let dmg = score_asset_name("Foo-1.0-macos.dmg", "macos", "aarch64");
-        let app = score_asset_name("Foo-x86_64.AppImage", "macos", "aarch64");
-        assert!(dmg > app, "{dmg} vs {app}");
-    }
-
-    #[test]
-    fn windows_prefers_msi() {
-        let msi = score_asset_name("FooSetup.msi", "windows", "x86_64");
-        let exe = score_asset_name("Foo.exe", "windows", "x86_64");
-        let app = score_asset_name("Foo.AppImage", "windows", "x86_64");
-        assert!(msi >= exe);
-        assert!(msi > app);
-    }
-
-    #[test]
-    fn json_catalog_is_not_installable() {
-        assert!(is_metadata_name("feature-catalog.json"));
-        assert!(is_non_executable_name("feature-catalog.json"));
-        assert!(score_asset_name("feature-catalog.json", "linux", "x86_64") < 0);
-        let app = score_asset_name("tool.AppImage", "linux", "x86_64");
-        assert!(app > 0);
-        assert!(app > score_asset_name("latest.json", "linux", "x86_64"));
-        let t = tool_from_download(
-            Path::new("/tmp/feature-catalog.json"),
-            "acme",
-            "popular",
-            None,
-        );
-        assert!(t.launch_command.is_empty());
-        assert_eq!(t.plan_status, "inspect");
-    }
-
-    #[test]
-    fn checksum_names_detected() {
-        assert!(is_checksum_name("SHA256SUMS"));
-        assert!(is_checksum_name("foo.AppImage.sha256"));
-        assert!(!is_checksum_name("foo.AppImage"));
-    }
-
-    #[test]
-    fn checksum_parser() {
-        let body = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Cool_Tool.AppImage\n";
-        assert_eq!(
-            parse_checksum_body(body, "Cool_Tool.AppImage").as_deref(),
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        );
-    }
-
-    #[test]
-    fn archive_listing_rejects_zip_slip() {
-        assert!(archive_path_unsafe("../etc/passwd"));
-        assert!(archive_path_unsafe("/etc/passwd"));
-        assert!(archive_path_unsafe("ok/../../secret"));
-        assert!(archive_path_unsafe("C:\\Windows\\x"));
-        assert!(!archive_path_unsafe("tool/bin/foo"));
-        assert!(archive_listing_unsafe("../etc/passwd\n"));
-        assert!(archive_listing_unsafe("/etc/passwd\n"));
-        assert!(!archive_listing_unsafe("tool/bin/foo\nREADME.md\n"));
-    }
-
-    #[test]
-    fn archive_listing_rejects_symlinks_and_hardlinks() {
-        assert!(archive_listing_unsafe(
-            "lrwxrwxrwx user/group 0 2020-01-01 00:00 evil -> /etc/passwd\n"
-        ));
-        assert!(archive_listing_unsafe(
-            "hrw-r--r-- user/group 0 2020-01-01 00:00 hard\n"
-        ));
-        assert!(!archive_listing_unsafe(
-            "-rw-r--r-- user/group 12 2020-01-01 00:00 tool/bin/foo\n"
-        ));
-        assert!(!archive_listing_unsafe(
-            "drwxr-xr-x user/group 0 2020-01-01 00:00 tool/\n"
-        ));
-    }
-
-    #[test]
-    fn download_hosts_restricted() {
-        assert!(allowed_download_url(
-            "https://github.com/acme/tool/releases/download/v1/a.AppImage"
-        ));
-        assert!(allowed_download_url(
-            "https://api.github.com/repos/acme/tool/zipball/v1"
-        ));
-        assert!(!allowed_download_url("https://api.github.com/repos/acme/tool"));
-        assert!(!allowed_download_url("https://evil.example/a"));
-        assert!(!allowed_download_url("http://github.com/acme/a"));
     }
 
     #[test]
