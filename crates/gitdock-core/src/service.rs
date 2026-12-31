@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::{normalize_accent, normalize_skin, AppConfig};
 use crate::desktop::create_desktop_icon;
 use crate::discover::{
-    cleanup_part_files, clone_github_repo, list_release_assets, search_repos, tool_from_download,
-    DiscoverRelease, DiscoverRepo, DownloadProgress,
+    clone_github_repo, date_days_ago, list_release_assets, search_repos, tool_from_download,
+    trending_repos, DiscoverRelease, DiscoverRepo, DownloadProgress, RepoWatchers,
 };
 use crate::scan::{scan, ScanOptions};
 use crate::error::{Error, Result};
@@ -40,6 +40,14 @@ impl Drop for BusyReset<'_> {
 
 const DISCOVER_CACHE_SECS: u64 = 180;
 const AVATAR_CACHE_SECS: u64 = 3600;
+// Trending changes slowly; keep it a little longer than search so a visit to Discover
+// does not spend GitHub's unauthenticated quota again.
+const TRENDING_CACHE_SECS: u64 = 900;
+const TRENDING_DAYS: u64 = 30;
+const WATCHERS_CACHE_SECS: u64 = 3600;
+// One watcher lookup is one GitHub request, so cap how many a single call may make.
+const MAX_WATCHER_LOOKUPS: usize = 24;
+const WATCHER_THREADS: usize = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanStatus {
@@ -99,6 +107,7 @@ pub struct AppState {
     scan: Mutex<ScanStatus>,
     scanning: Mutex<bool>,
     search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
+    watchers_cache: Mutex<HashMap<String, CacheEntry<u64>>>,
     release_cache: Mutex<HashMap<String, CacheEntry<DiscoverRelease>>>,
     avatar_cache: AvatarCache,
     download: Mutex<DownloadProgress>,
@@ -163,6 +172,7 @@ impl AppState {
             scan: Mutex::new(scan),
             scanning: Mutex::new(false),
             search_cache: Mutex::new(HashMap::new()),
+            watchers_cache: Mutex::new(HashMap::new()),
             release_cache: Mutex::new(HashMap::new()),
             avatar_cache: Mutex::new(HashMap::new()),
             download: Mutex::new(DownloadProgress::default()),
@@ -539,6 +549,99 @@ impl AppState {
         Ok(repos)
     }
 
+    /// Trending repos for a category chip: the most-starred repos created in the last
+    /// `TRENDING_DAYS` days. Shown on Discover before the first search.
+    pub fn discover_trending(&self, category: &str) -> Result<Vec<DiscoverRepo>> {
+        let cat = match category {
+            "cli" | "appimages" | "utilities" => category,
+            _ => "all",
+        };
+        let key = format!("trending\0{cat}");
+        {
+            let cache = self.search_cache.lock().unwrap();
+            if let Some(hit) = cache.get(&key) {
+                if now_unix().saturating_sub(hit.at) < TRENDING_CACHE_SECS {
+                    return Ok(hit.value.clone());
+                }
+            }
+        }
+        let token = self.github_token();
+        let since = date_days_ago(now_unix(), TRENDING_DAYS);
+        let repos = trending_repos(cat, token.as_deref(), &since)?;
+        self.search_cache.lock().unwrap().insert(
+            key,
+            CacheEntry {
+                at: now_unix(),
+                value: repos.clone(),
+            },
+        );
+        Ok(repos)
+    }
+
+    /// Watcher counts for "owner/repo" names, fetched concurrently and cached per repo.
+    /// A repo whose count cannot be read is left out, so one failed lookup never hides
+    /// the rest of the grid.
+    pub fn discover_watchers(&self, names: &[String]) -> Vec<RepoWatchers> {
+        let now = now_unix();
+        let mut out = Vec::new();
+        let mut todo: Vec<(String, String)> = Vec::new();
+        for raw in names.iter().take(MAX_WATCHER_LOOKUPS) {
+            let Some((owner, repo)) = raw.split_once('/') else {
+                continue;
+            };
+            if !crate::git::valid_github_component(owner) || !crate::git::valid_github_component(repo) {
+                continue;
+            }
+            let key = format!("{}/{}", owner.to_ascii_lowercase(), repo.to_ascii_lowercase());
+            let cached = {
+                let cache = self.watchers_cache.lock().unwrap();
+                cache
+                    .get(&key)
+                    .filter(|hit| now.saturating_sub(hit.at) < WATCHERS_CACHE_SECS)
+                    .map(|hit| hit.value)
+            };
+            match cached {
+                Some(watchers) => out.push(RepoWatchers {
+                    owner: owner.to_string(),
+                    repo: repo.to_string(),
+                    watchers,
+                }),
+                None => todo.push((owner.to_string(), repo.to_string())),
+            }
+        }
+        let token = self.github_token();
+        for chunk in todo.chunks(WATCHER_THREADS) {
+            let found: Vec<(String, String, u64)> = thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|(owner, repo)| {
+                        let token = token.as_deref();
+                        scope.spawn(move || {
+                            crate::discover::repo_watchers(owner, repo, token)
+                                .ok()
+                                .map(|w| (owner.clone(), repo.clone(), w))
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok().flatten())
+                    .collect()
+            });
+            let mut cache = self.watchers_cache.lock().unwrap();
+            for (owner, repo, watchers) in found {
+                let key = format!("{}/{}", owner.to_ascii_lowercase(), repo.to_ascii_lowercase());
+                cache.insert(key, CacheEntry { at: now, value: watchers });
+                out.push(RepoWatchers {
+                    owner,
+                    repo,
+                    watchers,
+                });
+            }
+        }
+        out
+    }
+
     pub fn discover_icon(&self, owner: &str, url: &str) -> Result<(Vec<u8>, &'static str)> {
         if !crate::git::valid_github_component(owner) {
             return Err(Error::new("invalid owner"));
@@ -592,7 +695,6 @@ impl AppState {
 
     pub fn cancel_download(&self) {
         self.download_cancel.lock().unwrap().store(true, Ordering::SeqCst);
-        cleanup_part_files(&self.config.lock().unwrap().download_dir_or_default());
         let mut p = self.download.lock().unwrap();
         if p.status == "downloading"
             || p.status == "verifying"
@@ -651,7 +753,9 @@ impl AppState {
                     token.as_deref(),
                     &cancel,
                     |p| {
-                        *st.download.lock().unwrap() = p.clone();
+                        if !cancel.load(Ordering::SeqCst) {
+                            *st.download.lock().unwrap() = p.clone();
+                        }
                     },
                 );
                 match result {
@@ -702,7 +806,6 @@ impl AppState {
                         }
                     }
                     Err(e) => {
-                        cleanup_part_files(&dest_dir);
                         let mut p = st.download.lock().unwrap();
                         if p.status != "cancelled" {
                             p.status = "error".into();

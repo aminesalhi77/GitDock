@@ -86,6 +86,14 @@ export type DiscoverRepo = {
   latest_tag?: string | null;
   html_url?: string;
   avatar_url?: string | null;
+  /** Watcher count ("Watch" on GitHub). Missing until the watcher lookup for this repo returns. */
+  watchers?: number | null;
+};
+
+export type RepoWatchers = {
+  owner: string;
+  repo: string;
+  watchers: number;
 };
 
 export type DiscoverRelease = {

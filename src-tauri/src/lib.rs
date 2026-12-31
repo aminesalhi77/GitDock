@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gitdock_core::config::AppConfig;
-use gitdock_core::discover::{DiscoverRelease, DiscoverRepo, DownloadProgress};
+use gitdock_core::discover::{DiscoverRelease, DiscoverRepo, DownloadProgress, RepoWatchers};
 use gitdock_core::service::AppState;
 use gitdock_core::tool::Tool;
 use tauri::Manager;
@@ -177,6 +177,31 @@ async fn discover_search(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn discover_trending(
+    state: tauri::State<'_, Arc<AppState>>,
+    category: Option<String>,
+) -> Result<Vec<DiscoverRepo>, String> {
+    let state = state.inner().clone();
+    block_db(move || {
+        state
+            .discover_trending(&category.unwrap_or_else(|| "all".into()))
+            .map_err(|e| e.message().to_string())
+    })
+    .await
+}
+
+/// Watcher counts for "owner/repo" names. Never fails: a repo whose count cannot be read
+/// is simply missing from the result.
+#[tauri::command(rename_all = "snake_case")]
+async fn discover_watchers(
+    state: tauri::State<'_, Arc<AppState>>,
+    repos: Vec<String>,
+) -> Result<Vec<RepoWatchers>, String> {
+    let state = state.inner().clone();
+    block_db(move || Ok(state.discover_watchers(&repos))).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
 async fn discover_icon(
     state: tauri::State<'_, Arc<AppState>>,
     owner: String,
@@ -309,6 +334,8 @@ pub fn run() {
             open_github_page,
             tool_icon,
             discover_search,
+            discover_trending,
+            discover_watchers,
             discover_icon,
             discover_assets,
             start_download,
