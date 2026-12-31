@@ -99,6 +99,8 @@ export default function App() {
   const [slideIn, setSlideIn] = useState(false);
   const [discoverChip, setDiscoverChip] = useState("all");
   const [discoverBusy, setDiscoverBusy] = useState(false);
+  // "trending" = the default list shown before a search; "search" = results for discoverQ.
+  const [discoverMode, setDiscoverMode] = useState<"trending" | "search">("trending");
   const [discoverTried, setDiscoverTried] = useState(false);
   const [discoverSlow, setDiscoverSlow] = useState(false);
   const [rateText, setRateText] = useState("");
@@ -267,6 +269,13 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [dl?.status]);
 
+  // Show trending repos whenever Discover is open with no search text, and when a category
+  // chip changes in that state. A search that already ran keeps its results.
+  useEffect(() => {
+    if (pane !== "discover") return;
+    if (discoverMode === "trending" || !discoverQ.trim()) void loadTrending(discoverChip);
+  }, [pane, discoverChip]);
+
   async function tryLaunch(tool: Tool) {
     try {
       await ipc.launchTool(tool.id, false);
@@ -316,6 +325,59 @@ export default function App() {
     }
   }
 
+  // Trending repos (most-starred, created in the last 30 days) for a category chip.
+  async function loadTrending(cat: string) {
+    const seq = ++discoverSeq.current;
+    setDiscoverMode("trending");
+    setDiscoverBusy(true);
+    setDiscoverSlow(false);
+    setDiscoverHits([]);
+    setSelectedDiscover(null);
+    setRateText("");
+    const slowTimer = window.setTimeout(() => setDiscoverSlow(true), 8000);
+    try {
+      const rows = await ipc.discoverTrending(cat);
+      if (seq !== discoverSeq.current) return;
+      const list = Array.isArray(rows) ? rows : [];
+      setDiscoverHits(list);
+      setDiscoverTried(true);
+      void enrichWatchers(seq, list);
+    } catch (e) {
+      if (seq !== discoverSeq.current) return;
+      const err = e as IpcError;
+      setDiscoverHits([]);
+      setDiscoverTried(true);
+      if (err.status === 429) setRateText(err.message);
+      else showError(err.message);
+    } finally {
+      window.clearTimeout(slowTimer);
+      if (seq === discoverSeq.current) {
+        setDiscoverBusy(false);
+        setDiscoverSlow(false);
+      }
+    }
+  }
+
+  // Fills the watcher count on cards that are already on screen. Optional: a failed
+  // lookup leaves the count blank and never blocks the grid.
+  async function enrichWatchers(seq: number, rows: DiscoverRepo[]) {
+    const names = rows.slice(0, 12).map((r) => `${r.owner}/${r.repo}`);
+    if (!names.length) return;
+    try {
+      const found = await ipc.discoverWatchers(names);
+      if (seq !== discoverSeq.current) return;
+      const byName = new Map(found.map((w) => [`${w.owner}/${w.repo}`.toLowerCase(), w.watchers]));
+      setDiscoverHits((prev) =>
+        prev.map((r) => {
+          const w = byName.get(`${r.owner}/${r.repo}`.toLowerCase());
+          return w === undefined ? r : { ...r, watchers: w };
+        }),
+      );
+    } catch {
+      // Watcher counts are optional.
+    }
+  }
+
   async function runDiscover(ev?: React.FormEvent, chip?: string) {
     ev?.preventDefault();
     const cat = chip || discoverChip;
@@ -328,6 +390,7 @@ export default function App() {
     }
     const started = Date.now();
     const seq = ++discoverSeq.current;
+    setDiscoverMode("search");
     setDiscoverBusy(true);
     setDiscoverSlow(false);
     setDiscoverHits([]);
@@ -339,8 +402,10 @@ export default function App() {
       const wait = 560 - (Date.now() - started);
       if (!reduce && wait > 0) await new Promise((r) => setTimeout(r, wait));
       if (seq !== discoverSeq.current) return;
-      setDiscoverHits(Array.isArray(rows) ? rows : []);
+      const list = Array.isArray(rows) ? rows : [];
+      setDiscoverHits(list);
       setDiscoverTried(true);
+      void enrichWatchers(seq, list);
     } catch (e) {
       if (seq !== discoverSeq.current) return;
       const err = e as IpcError;
@@ -677,6 +742,7 @@ export default function App() {
               discoverBusy={discoverBusy}
               discoverSlow={discoverSlow}
               discoverTried={discoverTried}
+              discoverMode={discoverMode}
               discoverHits={discoverHits}
               selectedDiscover={selectedDiscover}
               setSelectedDiscover={setSelectedDiscover}

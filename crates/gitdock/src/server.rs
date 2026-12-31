@@ -223,6 +223,28 @@ fn route(method: &str, path: &str, body: &[u8], state: &Arc<AppState>) -> (u16, 
                 Err(e) => discover_err(e.message()),
             }
         }
+        ("GET", "/api/discover/trending") => {
+            let category = query_param(query, "category").unwrap_or_else(|| "all".into());
+            match state.discover_trending(&category) {
+                Ok(v) => match serde_json::to_vec(&v) {
+                    Ok(b) => (200, "application/json", b),
+                    Err(e) => json_err(500, &e.to_string()),
+                },
+                Err(e) => discover_err(e.message()),
+            }
+        }
+        ("GET", "/api/discover/watchers") => {
+            let repos: Vec<String> = query_param(query, "repos")
+                .unwrap_or_default()
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            match serde_json::to_vec(&state.discover_watchers(&repos)) {
+                Ok(v) => (200, "application/json", v),
+                Err(e) => json_err(500, &e.to_string()),
+            }
+        }
         ("GET", "/api/discover/assets") => {
             let owner = query_param(query, "owner").unwrap_or_default();
             let repo = query_param(query, "repo").unwrap_or_default();
@@ -457,6 +479,8 @@ mod tests {
         "open_github_page",
         "tool_icon",
         "discover_search",
+        "discover_trending",
+        "discover_watchers",
         "discover_icon",
         "discover_assets",
         "start_download",
@@ -484,6 +508,8 @@ mod tests {
         "/api/icon",
         "/api/discover",
         "/api/discover/icon",
+        "/api/discover/trending",
+        "/api/discover/watchers",
         "/api/discover/assets",
         "/api/discover/download",
         "/api/discover/progress",
@@ -501,13 +527,14 @@ mod tests {
                 tauri.contains(&format!("fn {cmd}")),
                 "tauri missing {cmd}"
             );
+            // Each UI needs a browser-mode case for the command, not just a mention of it.
             assert!(
-                js.contains(&format!("\"{cmd}\"")),
-                "ipc.ts missing {cmd}"
+                js.contains(&format!("case \"{cmd}\"")),
+                "ipc.ts missing a case for {cmd}"
             );
             assert!(
-                legacy_js.contains(&format!("\"{cmd}\"")),
-                "legacy app.js missing {cmd}"
+                legacy_js.contains(&format!("case \"{cmd}\"")),
+                "legacy app.js missing a case for {cmd}"
             );
         }
         for route in HTTP_ROUTES {

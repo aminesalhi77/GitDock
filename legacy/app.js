@@ -54,6 +54,8 @@ const state = {
   discoverOpen: false,
   discoverChip: "all",
   discoverHits: [],
+  discoverMode: "trending",
+  discoverSeq: 0,
   discoverPick: null,
   lastDownload: null,
   dlTimer: null,
@@ -243,6 +245,10 @@ async function httpInvoke(cmd, args) {
       return `/api/discover/icon?owner=${encodeURIComponent(args.owner || "")}&url=${encodeURIComponent(args.url || "")}`;
     case "discover_search":
       return json(`/api/discover?q=${encodeURIComponent(args.q || "")}&category=${encodeURIComponent(args.category || "all")}`);
+    case "discover_trending":
+      return json(`/api/discover/trending?category=${encodeURIComponent(args.category || "all")}`);
+    case "discover_watchers":
+      return json(`/api/discover/watchers?repos=${encodeURIComponent((args.repos || []).join(","))}`);
     case "discover_assets":
       return json(`/api/discover/assets?owner=${encodeURIComponent(args.owner || "")}&repo=${encodeURIComponent(args.repo || "")}`);
     case "start_download":
@@ -1008,6 +1014,7 @@ function syncSearchPlaceholder() {
 
 function setPane(name) {
   const next = name || "grid";
+  const enteringDiscover = next === "discover" && state.pane !== "discover";
   if (next !== "discover") state.discoverPick = null;
   if (next !== "grid") state.selected = null;
   state.pane = next;
@@ -1047,6 +1054,7 @@ function setPane(name) {
     const dq = el("discoverQ");
     if (search && dq && search.value && !dq.value) dq.value = search.value;
     renderDiscoverResults(state.discoverHits);
+    if (enteringDiscover && (state.discoverMode !== "search" || !dq || !dq.value.trim())) loadTrending();
   }
   renderDetail();
   try {
@@ -1083,6 +1091,47 @@ function renderAccentSwatches() {
   applyAccent(state.config.accent || readStoredAccent() || "terracotta");
 }
 
+// Trending repos fill Discover before the first search, so the pane never opens empty.
+async function loadTrending() {
+  const seq = ++state.discoverSeq;
+  state.discoverMode = "trending";
+  state.discoverHits = [];
+  state.discoverPick = null;
+  const host = document.getElementById("discoverResults");
+  if (host) host.innerHTML = "<p class=\"hint\">Loading trending repositories…</p>";
+  try {
+    const rows = await invokeCmd("discover_trending", { category: state.discoverChip });
+    if (seq !== state.discoverSeq) return;
+    state.discoverHits = Array.isArray(rows) ? rows : [];
+    renderDiscoverResults(state.discoverHits);
+    enrichWatchers(seq, state.discoverHits);
+  } catch (err) {
+    if (seq !== state.discoverSeq) return;
+    state.discoverHits = [];
+    if (host) host.innerHTML = "<p class=\"hint discover-empty\">Trending is unavailable right now. Search for a repository above, or try again in a moment.</p>";
+    const msg = err.message || String(err);
+    if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
+  }
+}
+
+// Fills watcher counts on cards already on screen. Optional: failures leave the count blank.
+async function enrichWatchers(seq, rows) {
+  const names = rows.slice(0, 12).map((r) => `${r.owner}/${r.repo}`);
+  if (!names.length) return;
+  try {
+    const found = await invokeCmd("discover_watchers", { repos: names });
+    if (seq !== state.discoverSeq) return;
+    const byName = new Map((Array.isArray(found) ? found : []).map((w) => [`${w.owner}/${w.repo}`.toLowerCase(), w.watchers]));
+    rows.forEach((r) => {
+      const w = byName.get(`${r.owner}/${r.repo}`.toLowerCase());
+      if (w !== undefined) r.watchers = w;
+    });
+    renderDiscoverResults(state.discoverHits);
+  } catch (e) {
+    // Watcher counts are optional.
+  }
+}
+
 function renderDiscoverResults(rows) {
   const host = document.getElementById("discoverResults");
   if (!host) return;
@@ -1093,6 +1142,12 @@ function renderDiscoverResults(rows) {
     p.textContent = "Search GitHub for public repositories. Results show name and stars — not your local dock.";
     host.appendChild(p);
     return;
+  }
+  if (state.discoverMode === "trending") {
+    const heading = document.createElement("p");
+    heading.className = "hint";
+    heading.textContent = "Trending: the most-starred repositories created in the last 30 days.";
+    host.appendChild(heading);
   }
   const pick = state.discoverPick;
   rows.forEach((repo) => {
@@ -1116,6 +1171,16 @@ function renderDiscoverResults(rows) {
     star.className = "badge";
     star.textContent = `★ ${Number(repo.stars || 0).toLocaleString()}`;
     meta.appendChild(star);
+    const fork = document.createElement("span");
+    fork.className = "badge";
+    fork.textContent = `⑂ ${Number(repo.forks || 0).toLocaleString()}`;
+    fork.title = "Forks";
+    meta.appendChild(fork);
+    const watch = document.createElement("span");
+    watch.className = "badge";
+    watch.title = "Watchers";
+    watch.textContent = `👁 ${repo.watchers == null ? "–" : Number(repo.watchers).toLocaleString()}`;
+    meta.appendChild(watch);
     if (repo.license) {
       const lic = document.createElement("span");
       lic.className = "badge";
@@ -1308,10 +1373,13 @@ async function runDiscoverSearch(ev) {
     return;
   }
   hideRate();
+  const seq = ++state.discoverSeq;
+  state.discoverMode = "search";
   const host = document.getElementById("discoverResults");
   host.innerHTML = "<p class=\"hint\">Searching GitHub…</p>";
   try {
     const rows = await invokeCmd("discover_search", { q, category: state.discoverChip });
+    if (seq !== state.discoverSeq) return;
     state.discoverHits = Array.isArray(rows) ? rows : [];
     if (state.discoverPick) {
       const still = state.discoverHits.some((r) => r.owner === state.discoverPick.owner && r.repo === state.discoverPick.repo);
@@ -1319,6 +1387,7 @@ async function runDiscoverSearch(ev) {
     }
     renderDiscoverResults(state.discoverHits);
     renderDetail();
+    enrichWatchers(seq, state.discoverHits);
   } catch (err) {
     host.innerHTML = "<p class=\"hint discover-empty\">Search failed. Try again, or add a GitHub token in Settings if you hit the rate limit.</p>";
     const msg = err.message || String(err);
@@ -1581,6 +1650,9 @@ function bind() {
       if (!chip) return;
       state.discoverChip = chip.getAttribute("data-chip");
       chips.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === chip));
+      const dq = el("discoverQ");
+      if (dq && dq.value.trim()) runDiscoverSearch();
+      else loadTrending();
     });
   }
   onClick("rateDismiss", hideRate);

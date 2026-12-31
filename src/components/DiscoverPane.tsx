@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { Loader2, GitFork, Search } from "lucide-react";
+import { Eye, Loader2, GitFork, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToolIcon } from "@/components/ToolIcon";
@@ -40,6 +40,7 @@ export type DiscoverPaneProps = {
   discoverBusy: boolean;
   discoverSlow: boolean;
   discoverTried: boolean;
+  discoverMode: "trending" | "search";
   discoverHits: DiscoverRepo[];
   selectedDiscover: DiscoverRepo | null;
   setSelectedDiscover: (repo: DiscoverRepo | null) => void;
@@ -52,7 +53,7 @@ export type DiscoverPaneProps = {
 
 /** The Discover pane body: search, categories, results, and the download bar. */
 export function DiscoverPane({
-  discoverQ, setDiscoverQ, discoverChip, setDiscoverChip, discoverBusy, discoverSlow, discoverTried, discoverHits, selectedDiscover, setSelectedDiscover, rateText, dl, allTools, runDiscover, installRepo,
+  discoverQ, setDiscoverQ, discoverChip, setDiscoverChip, discoverBusy, discoverSlow, discoverTried, discoverMode, discoverHits, selectedDiscover, setSelectedDiscover, rateText, dl, allTools, runDiscover, installRepo,
 }: DiscoverPaneProps) {
   return (
       <div key="discover" className="pane-in">
@@ -103,7 +104,7 @@ export function DiscoverPane({
           <div className="mt-4" aria-busy="true" aria-live="polite">
             <div className="mb-3 flex items-center gap-2 text-sm text-[var(--muted)]">
               <Loader2 className="h-4 w-4 spin text-[var(--accent)]" />
-              Searching GitHub…
+              {discoverMode === "trending" ? "Loading trending repositories…" : "Searching GitHub…"}
               {discoverSlow ? " Still waiting. GitHub or your network is slow; it will fail with a message if it can't connect." : null}
             </div>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
@@ -119,8 +120,18 @@ export function DiscoverPane({
             </div>
           </div>
         ) : null}
-        {!discoverBusy && discoverTried && !discoverHits.length ? (
+        {!discoverBusy && discoverMode === "trending" && discoverTried && !discoverHits.length ? (
+          <p className="mt-8 text-sm text-[var(--muted)]">Trending is unavailable right now. Search for a repository above, or try again in a moment.</p>
+        ) : null}
+        {!discoverBusy && discoverMode === "search" && discoverTried && !discoverHits.length ? (
           <p className="mt-8 text-sm text-[var(--muted)]">No repositories matched. Try another query, or add a GitHub token in Settings if GitHub rate-limits you.</p>
+        ) : null}
+        {!discoverBusy && discoverHits.length ? (
+          <p className="mt-4 text-sm text-[var(--muted)]">
+            {discoverMode === "trending"
+              ? "Trending: the most-starred repositories created in the last 30 days."
+              : `Results for “${discoverQ.trim()}”.`}
+          </p>
         ) : null}
         {!discoverBusy ? (
         <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
@@ -154,6 +165,9 @@ export function DiscoverPane({
                 <div className="mt-auto flex flex-wrap items-center gap-2 pt-2 text-xs text-[var(--muted)]">
                   <span>★ {compactNumber(repo.stars ?? 0)}</span>
                   <span className="inline-flex items-center gap-1"><GitFork className="h-3 w-3" />{compactNumber(repo.forks ?? 0)}</span>
+                  <span className="inline-flex items-center gap-1" title="Watchers" aria-label="Watchers">
+                    <Eye className="h-3 w-3" />{repo.watchers == null ? "–" : compactNumber(repo.watchers)}
+                  </span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                   <Button size="sm" onClick={() => void installRepo(repo)}>Clone</Button>

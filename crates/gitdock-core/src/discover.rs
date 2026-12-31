@@ -33,6 +33,10 @@ pub struct DiscoverRepo {
     /// GitHub owner/org avatar. Fetched via `discover_icon`, never loaded in the webview.
     #[serde(default)]
     pub avatar_url: Option<String>,
+    /// Watcher count ("Watch" on GitHub). Search results do not carry it; it is filled in
+    /// per repo by `repo_watchers`.
+    #[serde(default)]
+    pub watchers: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -353,16 +357,81 @@ pub fn search_repos(query: &str, category: &str, token: Option<&str>) -> Result<
     if q.len() > 120 {
         return Err(Error::new("search query too long"));
     }
-    let extra = match category {
+    let encoded = url_encode(&format!("{q}{}", category_qualifier(category)));
+    let url = format!("https://api.github.com/search/repositories?q={encoded}&sort=stars&per_page=12");
+    let body = github_get(&url, token)?;
+    repos_from_search_json(&body)
+}
+
+/// Search qualifier for a Discover category chip. Unknown categories add nothing.
+pub fn category_qualifier(category: &str) -> &'static str {
+    match category {
         "cli" => " topic:cli",
         "appimages" => " appimage",
         "utilities" => " topic:utilities",
         _ => "",
-    };
-    let encoded = url_encode(&format!("{q}{extra}"));
-    let url = format!("https://api.github.com/search/repositories?q={encoded}&sort=stars&per_page=12");
+    }
+}
+
+/// GitHub search query for "trending": repos created on or after `since` (YYYY-MM-DD)
+/// with at least 50 stars, most-starred first. GitHub has no trending API, so this is
+/// the closest public equivalent.
+pub fn trending_query(category: &str, since: &str) -> String {
+    format!("created:>{since} stars:>50{}", category_qualifier(category))
+}
+
+/// Trending repos for a category chip (see `trending_query`).
+pub fn trending_repos(category: &str, token: Option<&str>, since: &str) -> Result<Vec<DiscoverRepo>> {
+    let encoded = url_encode(&trending_query(category, since));
+    let url = format!("https://api.github.com/search/repositories?q={encoded}&sort=stars&order=desc&per_page=12");
     let body = github_get(&url, token)?;
     repos_from_search_json(&body)
+}
+
+/// The calendar date (YYYY-MM-DD, UTC) that is `days` before the Unix time `now`.
+pub fn date_days_ago(now: u64, days: u64) -> String {
+    let (y, m, d) = ymd_from_unix(now.saturating_sub(days * 86_400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Civil (proleptic Gregorian) date of a Unix time in UTC. Howard Hinnant's algorithm.
+fn ymd_from_unix(secs: u64) -> (i64, u32, u32) {
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe as i64 + era * 400;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Watcher count for one repo. Uses the repo endpoint, which carries `subscribers_count`
+/// (the number GitHub shows next to "Watch"). Search results do not include it.
+pub fn repo_watchers(owner: &str, repo: &str, token: Option<&str>) -> Result<u64> {
+    if !valid_github_component(owner) || !valid_github_component(repo) {
+        return Err(Error::new("invalid GitHub owner/repo"));
+    }
+    #[derive(Deserialize)]
+    struct RepoDetail {
+        subscribers_count: Option<u64>,
+    }
+    let url = format!("https://api.github.com/repos/{owner}/{repo}");
+    let body = github_get(&url, token)?;
+    let parsed: RepoDetail = serde_json::from_str(&body)?;
+    parsed
+        .subscribers_count
+        .ok_or_else(|| Error::new("GitHub did not report a watcher count"))
+}
+
+/// One repo's watcher count, as returned to the UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepoWatchers {
+    pub owner: String,
+    pub repo: String,
+    pub watchers: u64,
 }
 
 fn repos_from_search_json(body: &str) -> Result<Vec<DiscoverRepo>> {
@@ -404,6 +473,7 @@ fn repos_from_search_json(body: &str) -> Result<Vec<DiscoverRepo>> {
             latest_tag: None,
             latest_downloads: 0,
             avatar_url,
+            watchers: None,
         });
     }
     Ok(out)
@@ -1234,6 +1304,13 @@ pub fn clone_github_repo(
         )));
     }
     let git = git_bin()?;
+    // Clone into a staging folder and rename it into place only after git succeeds. A
+    // killed or failed run then never leaves a half-written repo at `dest`, which the
+    // "already cloned" check above would otherwise accept as complete.
+    let staging = staging_destination(dest_dir, repo)?;
+    if staging.exists() {
+        let _ = fs::remove_dir_all(&staging);
+    }
     let dest_s = dest.to_string_lossy().into_owned();
     on_progress(&DownloadProgress {
         status: "cloning".into(),
@@ -1243,9 +1320,9 @@ pub fn clone_github_repo(
         path: Some(dest_s.clone()),
         checksum: String::new(),
     });
-    let first = run_clone(git, &url, &dest, owner, repo, token, cancel, false, &mut on_progress);
+    let first = run_clone(git, &url, &staging, owner, repo, token, cancel, false, &mut on_progress);
     if let Err(first_err) = first {
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.load(Ordering::SeqCst) || clone_failure_is_permanent(first_err.message()) {
             return Err(first_err);
         }
         on_progress(&DownloadProgress {
@@ -1256,11 +1333,22 @@ pub fn clone_github_repo(
             path: Some(dest_s.clone()),
             checksum: String::new(),
         });
-        run_clone(git, &url, &dest, owner, repo, token, cancel, true, &mut on_progress)?;
+        run_clone(git, &url, &staging, owner, repo, token, cancel, true, &mut on_progress)?;
     }
-    if !dest.join(".git").exists() {
-        let _ = fs::remove_dir_all(&dest);
+    if !staging.join(".git").exists() {
+        let _ = fs::remove_dir_all(&staging);
         return Err(Error::new("git clone produced no repository"));
+    }
+    if dest.exists() {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(Error::new(format!(
+            "{} already exists and is not this repository",
+            dest.display()
+        )));
+    }
+    if let Err(e) = fs::rename(&staging, &dest) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(Error::new(format!("could not move the clone into place: {e}")));
     }
     on_progress(&DownloadProgress {
         status: "indexing".into(),
@@ -1271,6 +1359,25 @@ pub fn clone_github_repo(
         checksum: String::new(),
     });
     Ok(dest)
+}
+
+/// Hidden folder a clone is written to before it is renamed to its final name.
+pub fn staging_destination(parent: &Path, repo: &str) -> Result<PathBuf> {
+    if !valid_github_component(repo) {
+        return Err(Error::new("invalid GitHub repo"));
+    }
+    Ok(parent.join(format!(".gitdock-clone-{repo}")))
+}
+
+/// True for failures a second attempt cannot fix: a missing or private repo, or a
+/// credential or prompt problem. Retrying those only doubles the wait.
+pub fn clone_failure_is_permanent(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    m.contains("not found")
+        || m.contains("authentication failed")
+        || m.contains("could not read username")
+        || m.contains("terminal prompts disabled")
+        || m.contains("permission denied")
 }
 
 /// One `git clone` attempt. Removes the partial folder on failure, cancel, or stall.
@@ -1560,5 +1667,55 @@ mod tests {
         let rows = repos_from_search_json(body).unwrap();
         assert_eq!(rows[0].repo, "tool");
         assert!(rows[0].avatar_url.is_none());
+    }
+}
+
+#[cfg(test)]
+mod trending_tests {
+    use super::*;
+
+    #[test]
+    fn dates_come_from_unix_time_in_utc() {
+        assert_eq!(date_days_ago(0, 0), "1970-01-01");
+        assert_eq!(date_days_ago(951_868_800, 0), "2000-03-01");
+        assert_eq!(date_days_ago(1_767_225_600, 0), "2026-01-01");
+        // 2026-12-29 09:00 UTC minus 30 days.
+        assert_eq!(date_days_ago(1_798_534_800, 30), "2026-11-29");
+        // Going back past the epoch clamps instead of wrapping.
+        assert_eq!(date_days_ago(10, 30), "1970-01-01");
+    }
+
+    #[test]
+    fn trending_query_keeps_the_category_and_a_star_floor() {
+        assert_eq!(trending_query("all", "2026-11-29"), "created:>2026-11-29 stars:>50");
+        assert_eq!(trending_query("cli", "2026-11-29"), "created:>2026-11-29 stars:>50 topic:cli");
+        assert_eq!(trending_query("nope", "2026-11-29"), "created:>2026-11-29 stars:>50");
+    }
+
+    #[test]
+    fn permanent_clone_failures_are_not_retried() {
+        assert!(clone_failure_is_permanent(
+            "git clone failed: fatal: repository 'https://github.com/o/r.git/' not found"
+        ));
+        assert!(clone_failure_is_permanent(
+            "git clone failed: could not read Username for 'https://github.com': terminal prompts disabled"
+        ));
+        assert!(!clone_failure_is_permanent(
+            "git clone failed: RPC failed; HTTP/2 stream 0 was not closed cleanly"
+        ));
+        assert!(!clone_failure_is_permanent("clone stalled: no data from GitHub for 120 s. Retry."));
+    }
+
+    #[test]
+    fn staging_folder_is_hidden_and_inside_the_parent() {
+        let p = staging_destination(Path::new("/tmp/dl"), "repo").unwrap();
+        assert_eq!(p, Path::new("/tmp/dl/.gitdock-clone-repo"));
+        assert!(staging_destination(Path::new("/tmp/dl"), "../x").is_err());
+    }
+
+    #[test]
+    fn repo_watchers_rejects_bad_names_before_any_request() {
+        assert!(repo_watchers("bad owner", "repo", None).is_err());
+        assert!(repo_watchers("owner", "../repo", None).is_err());
     }
 }

@@ -1,4 +1,4 @@
-import type { AppConfig, DiscoverRelease, DiscoverRepo, DownloadProgress, ScanStatus, Tool } from "./types";
+import type { AppConfig, DiscoverRelease, DiscoverRepo, DownloadProgress, RepoWatchers, ScanStatus, Tool } from "./types";
 
 type InvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -80,6 +80,10 @@ async function httpInvoke(cmd: string, args: Record<string, unknown> = {}) {
       return `/api/icon?id=${encodeURIComponent(String(args.id || ""))}`;
     case "discover_search":
       return json(`/api/discover?q=${encodeURIComponent(String(args.q || ""))}&category=${encodeURIComponent(String(args.category || "all"))}`);
+    case "discover_trending":
+      return json(`/api/discover/trending?category=${encodeURIComponent(String(args.category || "all"))}`);
+    case "discover_watchers":
+      return json(`/api/discover/watchers?repos=${encodeURIComponent(((args.repos as string[]) || []).join(","))}`);
     case "discover_icon":
       return `/api/discover/icon?owner=${encodeURIComponent(String(args.owner || ""))}&url=${encodeURIComponent(String(args.url || ""))}`;
     case "discover_assets":
@@ -135,6 +139,8 @@ export const ipc = {
   toolIcon: (id: string) => invokeCmd<string>("tool_icon", { id }),
   discoverIcon: (owner: string, url: string) => invokeCmd<string>("discover_icon", { owner, url }),
   discoverSearch: (q: string, category: string) => invokeCmd<DiscoverRepo[]>("discover_search", { q, category }),
+  discoverTrending: (category: string) => invokeCmd<DiscoverRepo[]>("discover_trending", { category }),
+  discoverWatchers: (repos: string[]) => invokeCmd<RepoWatchers[]>("discover_watchers", { repos }),
   discoverAssets: (owner: string, repo: string) => invokeCmd<DiscoverRelease>("discover_assets", { owner, repo }),
   startDownload: (args: Record<string, unknown>) => invokeCmd("start_download", args),
   downloadProgress: () => invokeCmd<DownloadProgress>("download_progress"),
