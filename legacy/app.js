@@ -177,10 +177,6 @@ function tauriInvokeFn() {
     || null;
 }
 
-function isTauri() {
-  return typeof tauriInvokeFn() === "function";
-}
-
 async function invokeCmd(cmd, args = {}) {
   const invoke = tauriInvokeFn();
   if (typeof invoke === "function") {
@@ -249,10 +245,8 @@ async function httpInvoke(cmd, args) {
       return json(`/api/discover/trending?category=${encodeURIComponent(args.category || "all")}`);
     case "discover_watchers":
       return json(`/api/discover/watchers?repos=${encodeURIComponent((args.repos || []).join(","))}`);
-    case "discover_assets":
-      return json(`/api/discover/assets?owner=${encodeURIComponent(args.owner || "")}&repo=${encodeURIComponent(args.repo || "")}`);
     case "start_download":
-      return json("/api/discover/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: args.url, filename: args.filename, owner: args.owner, repo: args.repo, description: args.description || null, extract: !!args.extract }) });
+      return json("/api/discover/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: args.owner, repo: args.repo, description: args.description || null }) });
     case "download_progress":
       return json("/api/discover/progress");
     case "cancel_download":
@@ -1068,10 +1062,6 @@ function setPane(name) {
   } catch (e) { /* file:// */ }
 }
 
-function setDiscoverOpen(on) {
-  setPane(on ? "discover" : "grid");
-}
-
 function renderAccentSwatches() {
   const host = document.getElementById("accentSwatches");
   if (!host || host.childElementCount) {
@@ -1205,103 +1195,11 @@ function renderDiscoverResults(rows) {
   });
 }
 
-async function loadAssets(card, repo, btn, wantSource) {
-  try {
-    if (btn) btn.disabled = true;
-    const rel = await invokeCmd("discover_assets", { owner: repo.owner, repo: repo.repo });
-    const host = card.querySelector(".asset-list");
-    host.innerHTML = "";
-    if (wantSource) {
-      const url = rel.source_zip_url;
-      if (!url) {
-        showError("No source zip on the latest release");
-        return;
-      }
-      await beginDownload({
-        url,
-        filename: `${repo.repo}-${rel.tag || "source"}-src.zip`,
-        owner: repo.owner,
-        repo: repo.repo,
-        description: repo.description,
-        extract: true,
-      });
-      return;
-    }
-    (rel.assets || []).forEach((asset) => {
-      const row = document.createElement("div");
-      row.className = "asset-row" + (asset.recommended ? " recommended" : "");
-      const grow = document.createElement("div");
-      grow.className = "grow";
-      grow.textContent = asset.name;
-      const bits = document.createElement("span");
-      bits.className = "hint";
-      bits.textContent = `${formatBytes(asset.size)}${asset.recommended ? " · this OS" : ""}${asset.is_checksum ? " · checksum" : ""}`;
-      const go = document.createElement("button");
-      go.type = "button";
-      go.className = asset.recommended ? "primary" : "ghost";
-      go.textContent = "Download";
-      go.disabled = !!asset.is_checksum;
-      const archive = /\.(zip|tar\.gz|tgz|tar\.xz)$/i.test(asset.name);
-      go.addEventListener("click", () => beginDownload({
-        url: asset.url,
-        filename: asset.name,
-        owner: repo.owner,
-        repo: repo.repo,
-        description: repo.description,
-        extract: archive,
-      }));
-      row.append(grow, bits, go);
-      host.appendChild(row);
-    });
-    if (!(rel.assets || []).length) {
-      const p = document.createElement("p");
-      p.className = "hint";
-      p.textContent = "No release assets. You can still download the source zip.";
-      host.appendChild(p);
-    }
-  } catch (err) {
-    const msg = err.message || String(err);
-    if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
-    else showError(msg);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
 async function installDiscover(repo) {
   try {
-    const rel = await invokeCmd("discover_assets", { owner: repo.owner, repo: repo.repo });
-    const assets = (rel && rel.assets) || [];
-    const rec = assets.find((a) => a.recommended && !a.is_checksum)
-      || assets.find((a) => !a.is_checksum);
-    if (rec) {
-      const archive = /\.(zip|tar\.gz|tgz|tar\.xz)$/i.test(rec.name);
-      await beginDownload({
-        url: rec.url,
-        filename: rec.name,
-        owner: repo.owner,
-        repo: repo.repo,
-        description: repo.description,
-        extract: archive,
-      });
-      return;
-    }
-    if (rel && rel.source_zip_url) {
-      await beginDownload({
-        url: rel.source_zip_url,
-        filename: `${repo.repo}-${rel.tag || "source"}-src.zip`,
-        owner: repo.owner,
-        repo: repo.repo,
-        description: repo.description,
-        extract: true,
-      });
-      return;
-    }
-    showError("No installable release for this repository");
+    await beginDownload({ owner: repo.owner, repo: repo.repo, description: repo.description });
   } catch (err) {
-    const msg = err.message || String(err);
-    if (/rate limit/i.test(msg) || err.status === 429) showRate(msg);
-    else showError(msg);
+    showError(err.message || String(err));
   }
 }
 
@@ -1333,22 +1231,11 @@ async function pollDownload() {
       msg.textContent = p.message || p.status || "";
       // A clone reports object or file counts (its message says which), not bytes.
       bytes.textContent = p.bytes && p.status !== "cloning" ? formatBytes(p.bytes) : "";
-      const cs = p.checksum || "";
-      const csEl = document.getElementById("dlChecksum");
-      if (csEl) {
-        csEl.textContent = cs === "verified" ? "SHA-256 verified"
-          : cs === "unverified" ? "Checksum present — not verified"
-          : cs === "mismatch" ? "SHA-256 mismatch"
-          : cs === "pending" ? "Verifying SHA-256"
-          : "";
-      }
-      bar.classList.toggle("warn", cs === "unverified" || cs === "mismatch");
       fill.style.width = p.total && p.bytes ? `${Math.min(100, (p.bytes / p.total) * 100)}%` : (p.status === "done" ? "100%" : (p.bytes ? "40%" : "8%"));
       if (p.status === "done") {
         clearInterval(state.dlTimer);
         state.dlTimer = null;
-        if (cs === "unverified") showError("Checksum file was present but SHA-256 could not be verified. The download stayed untrusted.");
-        else toast("Download indexed as untrusted");
+        toast("Download indexed as untrusted");
         await loadTools();
       } else if (p.status === "error" || p.status === "cancelled") {
         clearInterval(state.dlTimer);

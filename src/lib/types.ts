@@ -96,30 +96,12 @@ export type RepoWatchers = {
   watchers: number;
 };
 
-export type DiscoverRelease = {
-  tag?: string;
-  assets: DiscoverAsset[];
-  source_zip_url?: string | null;
-};
-
-export type DiscoverAsset = {
-  name: string;
-  url: string;
-  size?: number;
-  download_count?: number;
-  content_type?: string;
-  recommended?: boolean;
-  score?: number;
-  is_checksum?: boolean;
-};
-
 export type DownloadProgress = {
   status: string;
   bytes: number;
   total: number;
   message: string;
   path?: string | null;
-  checksum?: string;
 };
 
 export const ACCENTS = ["terracotta", "ocean", "forest", "amber", "violet", "slate", "system"] as const;

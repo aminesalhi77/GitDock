@@ -871,26 +871,12 @@ textarea, select {
 .repo-card h3 { margin: 0 0 4px; font-size: 16px; }
 .repo-card .owner { color: var(--muted); font-size: 12px; }
 .repo-card .stars { color: var(--text); font-size: 12px; }
-.asset-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-}
-.asset-row.recommended { background: var(--accent-soft); margin: 0 -14px; padding: 8px 14px; }
-.asset-row .grow { flex: 1; min-width: 0; word-break: break-all; }
 .dl-bar {
   margin-top: 12px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
-}
-.dl-bar.warn {
-  border-color: var(--danger);
-  background: var(--danger-bg);
 }
 .dl-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
 .dl-track {

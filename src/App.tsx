@@ -415,14 +415,7 @@ export default function App() {
 
   async function installRepo(repo: DiscoverRepo) {
     try {
-      await ipc.startDownload({
-        url: `https://github.com/${repo.owner}/${repo.repo}.git`,
-        filename: repo.repo,
-        owner: repo.owner,
-        repo: repo.repo,
-        description: repo.description,
-        extract: false,
-      });
+      await ipc.startDownload({ owner: repo.owner, repo: repo.repo, description: repo.description });
       toast("Cloning…");
       // No fixed poll cap: a big clone can take longer than any guess. Stop on a
       // terminal status, or when progress has frozen for 5 minutes or polls keep failing.

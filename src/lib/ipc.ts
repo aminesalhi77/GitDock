@@ -1,4 +1,4 @@
-import type { AppConfig, DiscoverRelease, DiscoverRepo, DownloadProgress, RepoWatchers, ScanStatus, Tool } from "./types";
+import type { AppConfig, DiscoverRepo, DownloadProgress, RepoWatchers, ScanStatus, Tool } from "./types";
 
 type InvokeFn = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -86,10 +86,8 @@ async function httpInvoke(cmd: string, args: Record<string, unknown> = {}) {
       return json(`/api/discover/watchers?repos=${encodeURIComponent(((args.repos as string[]) || []).join(","))}`);
     case "discover_icon":
       return `/api/discover/icon?owner=${encodeURIComponent(String(args.owner || ""))}&url=${encodeURIComponent(String(args.url || ""))}`;
-    case "discover_assets":
-      return json(`/api/discover/assets?owner=${encodeURIComponent(String(args.owner || ""))}&repo=${encodeURIComponent(String(args.repo || ""))}`);
     case "start_download":
-      return json("/api/discover/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: args.url, filename: args.filename, owner: args.owner, repo: args.repo, description: args.description || null, extract: !!args.extract }) });
+      return json("/api/discover/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner: args.owner, repo: args.repo, description: args.description || null }) });
     case "download_progress":
       return json("/api/discover/progress");
     case "cancel_download":
@@ -141,7 +139,6 @@ export const ipc = {
   discoverSearch: (q: string, category: string) => invokeCmd<DiscoverRepo[]>("discover_search", { q, category }),
   discoverTrending: (category: string) => invokeCmd<DiscoverRepo[]>("discover_trending", { category }),
   discoverWatchers: (repos: string[]) => invokeCmd<RepoWatchers[]>("discover_watchers", { repos }),
-  discoverAssets: (owner: string, repo: string) => invokeCmd<DiscoverRelease>("discover_assets", { owner, repo }),
   startDownload: (args: Record<string, unknown>) => invokeCmd("start_download", args),
   downloadProgress: () => invokeCmd<DownloadProgress>("download_progress"),
   cancelDownload: () => invokeCmd("cancel_download"),

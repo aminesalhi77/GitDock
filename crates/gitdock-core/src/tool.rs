@@ -80,19 +80,6 @@ impl Runtime {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Rust => "Rust",
-            Self::Python => "Python",
-            Self::Node => "Node",
-            Self::Go => "Go",
-            Self::Godot => "Godot",
-            Self::Shell => "Shell",
-            Self::Appimage => "AppImage",
-            Self::DesktopEntry => "Desktop",
-            Self::Binary => "CLI",
-        }
-    }
 }
 
 impl std::fmt::Display for Runtime {
@@ -262,10 +249,6 @@ impl Tool {
                 .and_then(crate::git::parse_github_remote)
                 .map(|(o, r)| format!("{o}/{r}")),
         }
-    }
-
-    pub fn is_low_confidence(&self) -> bool {
-        self.confidence_score < 0.4
     }
 
     /// Git origin, README/manifest GitHub URL, or a Discover download record.

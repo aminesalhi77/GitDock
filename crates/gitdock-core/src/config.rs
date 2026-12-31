@@ -153,22 +153,6 @@ impl AppConfig {
             .unwrap_or_else(crate::paths::default_download_dir)
     }
 
-    pub fn accent_or_default(&self) -> String {
-        normalize_accent(&self.accent)
-    }
-
-    /// Backup/export JSON without `github_token` or any auth secret.
-    pub fn export_public(&self) -> serde_json::Value {
-        let mut v = serde_json::to_value(self).unwrap_or_else(|_| serde_json::json!({}));
-        if let Some(obj) = v.as_object_mut() {
-            obj.remove("github_token");
-            obj.insert(
-                "github_token_set".into(),
-                serde_json::Value::Bool(!self.github_token.is_empty()),
-            );
-        }
-        v
-    }
 }
 
 impl fmt::Debug for AppConfig {
@@ -243,23 +227,6 @@ mod tests {
         assert!(!AppConfig::default().skip_intro);
         let skip: AppConfig = serde_json::from_str(r#"{"skip_intro": true}"#).unwrap();
         assert!(skip.skip_intro);
-    }
-
-    #[test]
-    fn export_public_omits_github_token() {
-        let cfg = AppConfig {
-            github_token: "ghp_secret_value_do_not_leak".into(),
-            ..AppConfig::default()
-        };
-        let v = cfg.export_public();
-        let json = serde_json::to_string(&v).unwrap();
-        assert!(!json.contains("ghp_secret_value_do_not_leak"));
-        assert!(v.get("github_token").is_none());
-        assert!(!json.contains("\"github_token\":"));
-        assert_eq!(v["github_token_set"], true);
-        let dbg = format!("{cfg:?}");
-        assert!(!dbg.contains("ghp_secret_value_do_not_leak"));
-        assert!(dbg.contains("[redacted]"));
     }
 
     #[test]

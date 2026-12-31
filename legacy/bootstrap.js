@@ -211,25 +211,14 @@
           encodeURIComponent((args && args.category) || "all")
       ).then(parseJson);
     }
-    if (cmd === "discover_assets") {
-      return fetch(
-        "/api/discover/assets?owner=" +
-          encodeURIComponent((args && args.owner) || "") +
-          "&repo=" +
-          encodeURIComponent((args && args.repo) || "")
-      ).then(parseJson);
-    }
     if (cmd === "start_download") {
       return fetch("/api/discover/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          url: args.url,
-          filename: args.filename,
           owner: args.owner,
           repo: args.repo,
-          description: args.description || null,
-          extract: !!args.extract
+          description: args.description || null
         })
       }).then(parseJson);
     }
@@ -634,47 +623,7 @@
 
   function installDiscover(repo) {
     if (!repo) return;
-    invoke("discover_assets", { owner: repo.owner, repo: repo.repo })
-      .then(function (rel) {
-        var assets = (rel && rel.assets) || [];
-        var rec = null;
-        var i;
-        for (i = 0; i < assets.length; i++) {
-          if (assets[i].recommended && !assets[i].is_checksum) {
-            rec = assets[i];
-            break;
-          }
-        }
-        if (!rec) {
-          for (i = 0; i < assets.length; i++) {
-            if (!assets[i].is_checksum) {
-              rec = assets[i];
-              break;
-            }
-          }
-        }
-        if (rec) {
-          return invoke("start_download", {
-            url: rec.url,
-            filename: rec.name,
-            owner: repo.owner,
-            repo: repo.repo,
-            description: repo.description,
-            extract: /\.(zip|tar\.gz|tgz|tar\.xz)$/i.test(rec.name)
-          });
-        }
-        if (rel && rel.source_zip_url) {
-          return invoke("start_download", {
-            url: rel.source_zip_url,
-            filename: repo.repo + "-src.zip",
-            owner: repo.owner,
-            repo: repo.repo,
-            description: repo.description,
-            extract: true
-          });
-        }
-        throw new Error("No installable release for this repository");
-      })
+    invoke("start_download", { owner: repo.owner, repo: repo.repo, description: repo.description })
       .then(function () {
         setStatus("Download started", "done");
       })

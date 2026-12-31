@@ -144,11 +144,6 @@ StartupNotify=false
     )
 }
 
-pub fn desktop_file_path(tool: &Tool) -> PathBuf {
-    crate::platform::linux::applications_dir()
-        .join(format!("gitdock-{}.desktop", slugify(&tool.name)))
-}
-
 pub fn create_desktop_icon(tool: &Tool, also_desktop: bool) -> Result<PathBuf> {
     crate::platform::pin_tool(tool, also_desktop)
 }

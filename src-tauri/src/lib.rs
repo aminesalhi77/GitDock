@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gitdock_core::config::AppConfig;
-use gitdock_core::discover::{DiscoverRelease, DiscoverRepo, DownloadProgress, RepoWatchers};
+use gitdock_core::discover::{DiscoverRepo, DownloadProgress, RepoWatchers};
 use gitdock_core::service::AppState;
 use gitdock_core::tool::Tool;
 use tauri::Manager;
@@ -218,39 +218,14 @@ async fn discover_icon(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn discover_assets(
-    state: tauri::State<'_, Arc<AppState>>,
-    owner: String,
-    repo: String,
-) -> Result<DiscoverRelease, String> {
-    let state = state.inner().clone();
-    block_db(move || {
-        state
-            .discover_assets(&owner, &repo)
-            .map_err(|e| e.message().to_string())
-    })
-    .await
-}
-
-#[tauri::command(rename_all = "snake_case")]
 fn start_download(
     state: tauri::State<Arc<AppState>>,
-    url: String,
-    filename: String,
     owner: String,
     repo: String,
     description: Option<String>,
-    extract: Option<bool>,
 ) -> Result<(), String> {
     state
-        .start_download(
-            url,
-            filename,
-            owner,
-            repo,
-            description,
-            extract.unwrap_or(false),
-        )
+        .start_download(owner, repo, description)
         .map_err(|e| e.message().to_string())
 }
 
@@ -337,7 +312,6 @@ pub fn run() {
             discover_trending,
             discover_watchers,
             discover_icon,
-            discover_assets,
             start_download,
             download_progress,
             cancel_download

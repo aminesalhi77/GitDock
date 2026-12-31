@@ -60,9 +60,9 @@ Dual-licensed MIT OR Apache-2.0.
 
 Discover is an opt-in GitHub search UI. The scanner stays offline. Network happens only after the user opens Discover and searches, or clicks Install. There is still no pull, push, Issues, Actions, or PR UI — GitDock is not a GitHub dashboard.
 
-Release-asset scoring remains in core (Linux AppImage/tar.gz, macOS dmg, Windows msi/exe) for checksummed archives. Names are sanitized (no `..` / separators). Archives are listed first and rejected on zip-slip. SHA-256 is checked when a checksum asset is present. Failures delete the partial file. Binaries are never executed on download. **Install in the UI is `git clone` (Phase 24),** not a GitHub release-asset file.
+Discover downloads are `git clone` only (**Install in the UI is `git clone`, Phase 24**). There is no release-asset picker, checksum step, or archive extraction: those paths were unreachable from the UI and were removed. Binaries are never executed on download.
 
-GitHub HTTP uses `curl` to `api.github.com` (plus GitHub release CDNs for assets). An optional token lives in `config.json` only and is never written to the git repo or logs. Search/release JSON is cached in memory for three minutes. Rate-limit responses surface in the Discover banner.
+GitHub HTTP uses `curl` to `api.github.com`. An optional token lives in `config.json` only and is never written to the git repo or logs. Search results are cached in memory for three minutes. Rate-limit responses surface in the Discover banner.
 
 ## Color accents (Phase 19)
 
@@ -70,9 +70,7 @@ GitHub HTTP uses `curl` to `api.github.com` (plus GitHub release CDNs for assets
 
 ## Hardening (Phase 20)
 
-Archive extract lists members first and rejects zip-slip, absolute paths, drive prefixes, and symlink/hardlink entries. After extract, leftover symlinks are deleted and Unix execute bits are cleared until the user trusts/launches the tool. `.part` files are removed on cancel or error. When a release checksum asset exists, SHA-256 is verified; a mismatch deletes the file, and a listed-but-unreadable checksum is a visible warning (download stays untrusted).
-
-`AppConfig::export_public()` is the backup/catalog JSON: it never includes `github_token`. Debug formatting redacts the token. `gitdock serve` binds loopback only (`127.0.0.1` / `[::1]`) and does not send `Access-Control-Allow-Origin: *`. HTTP request bodies are capped at 256 KiB.
+A clone is written to a hidden staging folder and renamed into place only after git succeeds. Cancel or failure removes only that staging folder, never other files in the download folder. Debug formatting redacts `github_token`. `gitdock serve` binds loopback only (`127.0.0.1` / `[::1]`) and does not send `Access-Control-Allow-Origin: *`. HTTP request bodies are capped at 256 KiB.
 
 Clone badges count only high-confidence git origins that share owner/repo. README/manifest GitHub URLs must match the directory name (or be the sole URL); noisy multi-repo READMEs are ignored so forks, mirrors, and vendored mentions do not look like extra clones.
 

@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::{normalize_accent, normalize_skin, AppConfig};
 use crate::desktop::create_desktop_icon;
 use crate::discover::{
-    clone_github_repo, date_days_ago, list_release_assets, search_repos, tool_from_download,
-    trending_repos, DiscoverRelease, DiscoverRepo, DownloadProgress, RepoWatchers,
+    clone_github_repo, date_days_ago, search_repos, tool_from_download, trending_repos,
+    DiscoverRepo, DownloadProgress, RepoWatchers,
 };
 use crate::scan::{scan, ScanOptions};
 use crate::error::{Error, Result};
@@ -108,7 +108,6 @@ pub struct AppState {
     scanning: Mutex<bool>,
     search_cache: Mutex<HashMap<String, CacheEntry<Vec<DiscoverRepo>>>>,
     watchers_cache: Mutex<HashMap<String, CacheEntry<u64>>>,
-    release_cache: Mutex<HashMap<String, CacheEntry<DiscoverRelease>>>,
     avatar_cache: AvatarCache,
     download: Mutex<DownloadProgress>,
     download_busy: Mutex<bool>,
@@ -173,7 +172,6 @@ impl AppState {
             scanning: Mutex::new(false),
             search_cache: Mutex::new(HashMap::new()),
             watchers_cache: Mutex::new(HashMap::new()),
-            release_cache: Mutex::new(HashMap::new()),
             avatar_cache: Mutex::new(HashMap::new()),
             download: Mutex::new(DownloadProgress::default()),
             download_busy: Mutex::new(false),
@@ -271,13 +269,6 @@ impl AppState {
         }
         let st = Arc::clone(self);
         thread::spawn(move || st.run_scan());
-    }
-
-    pub fn scan_blocking(&self) {
-        if !self.begin_scan() {
-            return;
-        }
-        self.run_scan();
     }
 
     fn run_scan(&self) {
@@ -666,28 +657,6 @@ impl AppState {
         Ok(got)
     }
 
-    pub fn discover_assets(&self, owner: &str, repo: &str) -> Result<DiscoverRelease> {
-        let key = format!("{owner}/{repo}").to_ascii_lowercase();
-        {
-            let cache = self.release_cache.lock().unwrap();
-            if let Some(hit) = cache.get(&key) {
-                if now_unix().saturating_sub(hit.at) < DISCOVER_CACHE_SECS {
-                    return Ok(hit.value.clone());
-                }
-            }
-        }
-        let token = self.github_token();
-        let rel = list_release_assets(owner, repo, token.as_deref())?;
-        self.release_cache.lock().unwrap().insert(
-            key,
-            CacheEntry {
-                at: now_unix(),
-                value: rel.clone(),
-            },
-        );
-        Ok(rel)
-    }
-
     pub fn download_progress(&self) -> DownloadProgress {
         // Tolerate a poisoned lock so one earlier panic cannot break every later poll.
         self.download.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -701,14 +670,10 @@ impl AppState {
 
     pub fn start_download(
         self: &Arc<Self>,
-        url: String,
-        filename: String,
         owner: String,
         repo: String,
         description: Option<String>,
-        extract: bool,
     ) -> Result<()> {
-        let _ = (url, filename, extract);
         {
             let mut busy = self.download_busy.lock().unwrap();
             if *busy {
@@ -727,7 +692,6 @@ impl AppState {
             total: 0,
             message: "Starting git clone".into(),
             path: None,
-            checksum: String::new(),
         };
         let dest_dir = self.config.lock().unwrap().download_dir_or_default();
         let token = self.github_token();
@@ -759,7 +723,6 @@ impl AppState {
                             total: 0,
                             message: format!("Indexing {owner}/{repo}…"),
                             path: Some(path.to_string_lossy().into_owned()),
-                            checksum: String::new(),
                         };
                         let mut tools = {
                             let opts = ScanOptions {

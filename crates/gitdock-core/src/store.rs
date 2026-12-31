@@ -131,16 +131,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn schema_version(&self) -> Result<i64> {
-        self.conn
-            .query_row(
-                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(Error::from)
-    }
-
     pub fn load_index(&self) -> Result<ToolIndex> {
         let version = 1u32;
         let last_scan: Option<String> = self
@@ -429,7 +419,6 @@ mod tests {
     #[test]
     fn migrate_applies_v1() {
         let store = Store::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         let n: i64 = store
             .conn
             .query_row(
